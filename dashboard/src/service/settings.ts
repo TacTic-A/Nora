@@ -217,6 +217,7 @@ export interface SubscriptionCertificate {
 	issuer: string | null;
 	fingerprint_sha256: string | null;
 	auto_renew: boolean;
+	auto_renew_supported: boolean;
 	serve_tls: boolean;
 	node_id?: number | null;
 }
@@ -392,7 +393,7 @@ export const disablePHPMyAdmin =
 
 export interface ExternalAppRecord {
 	id: string;
-	template: "archive" | "mirzabot" | "faoxima";
+	template: "archive" | "mirzabot" | "faoxima" | "amobot";
 	name: string;
 	domain: string;
 	path?: string;
@@ -415,7 +416,7 @@ export interface ExternalAppRecord {
 }
 
 export interface ExternalAppTemplate {
-	id: "archive" | "mirzabot" | "faoxima";
+	id: "archive" | "mirzabot" | "faoxima" | "amobot";
 	name: string;
 	supported: boolean;
 	detail?: string;
@@ -491,6 +492,18 @@ const installBotApp = async (
 export const installMirzaBot = (payload: BotAppInstallPayload) => installBotApp("mirzabot", payload);
 
 export const installFaoxima = (payload: BotAppInstallPayload) => installBotApp("faoxima", payload);
+
+export const installAmoBot = (payload: {
+	domain: string;
+	bot_token: string;
+	panel_username: string;
+	panel_password: string;
+}): Promise<ExternalAppRecord> =>
+	$fetch("/settings/external-apps/amobot", {
+		method: "POST",
+		body: payload,
+		timeout: 20 * 60 * 1000,
+	});
 
 export const setExternalAppEnabled = async (payload: {
 	id: string;
@@ -932,6 +945,19 @@ export const deleteSubscriptionCertificate = async (
 	return apiFetch(
 		`/settings/subscriptions/certificates/${encodeURIComponent(domain)}`,
 		{ method: "DELETE" },
+	);
+};
+
+export const updateSubscriptionCertificateAutoRenew = async (
+	domain: string,
+	autoRenew: boolean,
+): Promise<SubscriptionCertificate> => {
+	return apiFetch(
+		`/settings/subscriptions/certificates/${encodeURIComponent(domain)}`,
+		{
+			method: "PUT",
+			body: JSON.stringify({ auto_renew: autoRenew }),
+		},
 	);
 };
 

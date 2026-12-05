@@ -142,7 +142,6 @@ export function computeBreadcrumbItems(
 			panel: t("settings.panel.tabTitle"),
 			telegram: t("settings.telegram"),
 			subscriptions: t("settings.subscriptions.tabTitle"),
-			ssl: t("settings.ssl.tabTitle"),
 		};
 		const activeSettingsTab = settingsTabs[hashKey] || settingsTabs.panel;
 		items = [
@@ -168,6 +167,18 @@ export function computeBreadcrumbItems(
 			{ label: t("dashboard"), path: "/" },
 			{ label: t("sidebar.groups.system", "System") },
 			{ label: t("externalApps.menu"), path: "/external-apps" },
+		];
+	} else if (pathname === "/ssl") {
+		items = [
+			{ label: t("dashboard"), path: "/" },
+			{ label: t("sidebar.groups.system", "System") },
+			{ label: t("settings.ssl.tabTitle"), path: "/ssl" },
+		];
+	} else if (pathname === "/mcp") {
+		items = [
+			{ label: t("dashboard"), path: "/" },
+			{ label: t("sidebar.groups.system", "System") },
+			{ label: t("mcp.menu"), path: "/mcp" },
 		];
 	} else if (pathname === "/api-docs") {
 		items = [
