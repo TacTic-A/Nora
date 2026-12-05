@@ -1,9 +1,33 @@
 {
   "schema_version": 1,
   "project": "Nora",
-  "latest": "dev-e0ab306",
-  "updated_at": "2026-11-28T19:33:36Z",
+  "latest": "dev-af1a1e3",
+  "updated_at": "2026-12-05T23:16:00Z",
   "builds": [
+    {
+      "tag": "dev-af1a1e3",
+      "sha": "af1a1e36c8f1e2628bdbe7e7d9d0a7928965a663",
+      "branch": "dev",
+      "workflow": "Binary Build",
+      "run_id": "47581203608",
+      "run_number": "46",
+      "created_at": "2026-12-05T23:16:00Z",
+      "release_tag": "dev-builds",
+      "assets": {
+        "linux-amd64": {
+          "name": "nora-linux-amd64-dev-af1a1e3.tar.gz",
+          "url": "https://github.com/TacTic-A/Nora/releases/download/dev-builds/nora-linux-amd64-dev-af1a1e3.tar.gz"
+        },
+        "windows-amd64": {
+          "name": "nora-windows-amd64-dev-af1a1e3.zip",
+          "url": "https://github.com/TacTic-A/Nora/releases/download/dev-builds/nora-windows-amd64-dev-af1a1e3.zip"
+        },
+        "linux-arm64": {
+          "name": "nora-linux-arm64-dev-af1a1e3.tar.gz",
+          "url": "https://github.com/TacTic-A/Nora/releases/download/dev-builds/nora-linux-arm64-dev-af1a1e3.tar.gz"
+        }
+      }
+    },
     {
       "tag": "dev-e0ab306",
       "sha": "e0ab3063638971bb7308d9b733da849fc3d1df85",
