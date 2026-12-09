@@ -64,7 +64,7 @@ description: "آشنایی با تب‌های Panel، Telegram، Subscriptions �
 
 ### Backup
 
-Nora یک فایل قابل‌حمل با پسوند `.rbbackup` می‌سازد که میان نصب‌های SQLite، MySQL و MariaDB قابل بازیابی است.
+Nora یک فایل قابل‌حمل با پسوند `.nrbackup` می‌سازد (و فایل‌های قدیمی `.rbbackup` را هم پشتیبانی می‌کند) که میان نصب‌های SQLite، MySQL و MariaDB قابل بازیابی است.
 
 | محدوده | داده‌های داخل بکاپ |
 | --- | --- |

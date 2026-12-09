@@ -11,8 +11,8 @@ import (
 
 func TestSaveBackupUploadsKeepsEveryPartFile(t *testing.T) {
 	names := []string{
-		"nora-database-20261019.part01-of-02.rbbackup",
-		"nora-database-20261019.part02-of-02.rbbackup",
+		"nora-database-20261019.part01-of-02.nrbackup",
+		"nora-database-20261019.part02-of-02.nrbackup",
 	}
 	contents := []string{"first", "second"}
 	body := &bytes.Buffer{}

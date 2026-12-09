@@ -51,7 +51,7 @@ import { FileDropzone } from "./common/FileDropzone";
 
 const buildBackupFilename = (scope: NoraBackupScope) => {
 	const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-	return `nora-${scope}-${timestamp}.rbbackup`;
+	return `nora-${scope}-${timestamp}.nrbackup`;
 };
 
 type BackupDialogMode = "import" | "export" | null;
@@ -367,7 +367,7 @@ export const DashboardBackupControls: FC<DashboardBackupControlsProps> = ({
 									{t("dashboard.backup.file")}
 								</FieldLabel>
 								<FileDropzone
-									accept=".rbbackup,.tar.gz,.tgz,.zip,application/vnd.nora.backup,application/gzip,application/x-gzip,application/zip,application/x-tar,application/octet-stream"
+									accept=".nrbackup,.rbbackup,.tar.gz,.tgz,.zip,application/vnd.nora.backup,application/gzip,application/x-gzip,application/zip,application/x-tar,application/octet-stream"
 									disabled={!backupActionsAvailable || importMutation.isPending}
 									multiple
 									selectedFiles={selectedFiles}

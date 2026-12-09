@@ -21,7 +21,7 @@ func TestExportImportSQLiteDatabase(t *testing.T) {
 	sourcePath := filepath.Join(t.TempDir(), "source.sqlite3")
 	sourceDB := openSQLiteForBackupTest(t, sourcePath)
 	defer sourceDB.Close()
-	if _, err := sourceDB.Exec(`CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO items (id, name) VALUES (1, 'alpha'), (2, 'beta')`); err != nil {
+	if _, err := sourceDB.Exec(`CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT); CREATE UNIQUE INDEX ix_items_name ON items (name); INSERT INTO items (id, name) VALUES (1, 'alpha'), (2, 'beta')`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -57,6 +57,13 @@ func TestExportImportSQLiteDatabase(t *testing.T) {
 	}
 	if count != 2 {
 		t.Fatalf("expected 2 restored rows, got %d", count)
+	}
+	var indexCount int
+	if err := targetDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='ix_items_name'`).Scan(&indexCount); err != nil {
+		t.Fatal(err)
+	}
+	if indexCount != 1 {
+		t.Fatalf("expected restored index ix_items_name, got %d", indexCount)
 	}
 }
 
@@ -240,37 +247,57 @@ func assertArchiveContains(t *testing.T, archivePath string, names ...string) {
 
 func TestLegacyJSONImport(t *testing.T) {
 	ctx := context.Background()
-	dbPath := filepath.Join(t.TempDir(), "legacy.sqlite3")
-	db := openSQLiteForBackupTest(t, dbPath)
-	defer db.Close()
-	if _, err := db.Exec(`CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)`); err != nil {
-		t.Fatal(err)
-	}
-	legacyPayload, err := json.Marshal(map[string]any{
-		"format":  Format,
-		"version": Version,
-		"tables": []map[string]any{
-			{"name": "items", "columns": []string{"id", "name"}, "rows": []map[string]any{{"id": 7, "name": "legacy"}}},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifestPayload, err := json.Marshal(map[string]any{"format": Format, "version": Version, "scope": ScopeDatabase})
-	if err != nil {
-		t.Fatal(err)
-	}
-	archivePath := filepath.Join(t.TempDir(), "legacy.rbbackup")
-	writeBackupArchiveForTest(t, archivePath, map[string][]byte{
-		ManifestName:     manifestPayload,
-		DatabaseDumpName: legacyPayload,
-	})
-	service := NewService(db, "sqlite", sqliteURL(dbPath))
-	result, err := service.Import(ctx, archivePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.RowsRestored != 1 || len(result.Warnings) == 0 {
-		t.Fatalf("unexpected legacy import result: %#v", result)
+	for _, tc := range []struct {
+		ext    string
+		format string
+		marker string
+	}{
+		{ext: Extension, format: Format, marker: "__nora_type__"},
+		{ext: LegacyExtension, format: LegacyFormat, marker: "__rebecca_type__"},
+	} {
+		dbPath := filepath.Join(t.TempDir(), "legacy.sqlite3")
+		db := openSQLiteForBackupTest(t, dbPath)
+		if _, err := db.Exec(`CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, payload BLOB)`); err != nil {
+			db.Close()
+			t.Fatal(err)
+		}
+		legacyPayload, err := json.Marshal(map[string]any{
+			"format":  tc.format,
+			"version": Version,
+			"tables": []map[string]any{
+				{
+					"name":    "items",
+					"columns": []string{"id", "name", "payload"},
+					"rows": []map[string]any{{
+						"id":      7,
+						"name":    "legacy",
+						"payload": map[string]any{tc.marker: "bytes", "value": "b2s="},
+					}},
+				},
+			},
+		})
+		if err != nil {
+			db.Close()
+			t.Fatal(err)
+		}
+		manifestPayload, err := json.Marshal(map[string]any{"format": tc.format, "version": Version, "scope": ScopeDatabase})
+		if err != nil {
+			db.Close()
+			t.Fatal(err)
+		}
+		archivePath := filepath.Join(t.TempDir(), "legacy"+tc.ext)
+		writeBackupArchiveForTest(t, archivePath, map[string][]byte{
+			ManifestName:     manifestPayload,
+			DatabaseDumpName: legacyPayload,
+		})
+		service := NewService(db, "sqlite", sqliteURL(dbPath))
+		result, err := service.Import(ctx, archivePath)
+		db.Close()
+		if err != nil {
+			t.Fatalf("%s: %v", tc.ext, err)
+		}
+		if result.RowsRestored != 1 || len(result.Warnings) == 0 {
+			t.Fatalf("%s unexpected legacy import result: %#v", tc.ext, result)
+		}
 	}
 }

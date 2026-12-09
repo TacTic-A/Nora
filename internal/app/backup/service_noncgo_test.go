@@ -5,6 +5,8 @@ import (
 	"archive/zip"
 	"compress/gzip"
 	"context"
+	"database/sql"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +14,7 @@ import (
 )
 
 func TestImportRejectsUnsafeArchivePath(t *testing.T) {
-	archivePath := filepath.Join(t.TempDir(), "unsafe.rbbackup")
+	archivePath := filepath.Join(t.TempDir(), "unsafe.nrbackup")
 	file, err := os.Create(archivePath)
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +45,7 @@ func TestImportRejectsUnsafeArchivePath(t *testing.T) {
 }
 
 func TestSafeExtractRejectsOversizedEntry(t *testing.T) {
-	archivePath := filepath.Join(t.TempDir(), "oversized.rbbackup")
+	archivePath := filepath.Join(t.TempDir(), "oversized.nrbackup")
 	file, err := os.Create(archivePath)
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +103,7 @@ func TestSafeExtractSupportsZipBackups(t *testing.T) {
 }
 
 func TestImportRejectsInvalidManifest(t *testing.T) {
-	archivePath := filepath.Join(t.TempDir(), "invalid.rbbackup")
+	archivePath := filepath.Join(t.TempDir(), "invalid.nrbackup")
 	writeBackupArchiveForTest(t, archivePath, map[string][]byte{
 		ManifestName: []byte(`{"format":"wrong","version":1}`),
 	})
@@ -109,6 +111,19 @@ func TestImportRejectsInvalidManifest(t *testing.T) {
 	_, err := service.Import(context.Background(), archivePath)
 	if err == nil || !strings.Contains(err.Error(), "Invalid backup manifest format") {
 		t.Fatalf("expected invalid manifest error, got %v", err)
+	}
+}
+
+func TestLoadManifestSupportsCurrentAndLegacyFormats(t *testing.T) {
+	for _, format := range []string{Format, LegacyFormat} {
+		path := filepath.Join(t.TempDir(), "manifest.json")
+		if err := os.WriteFile(path, []byte(`{"format":"`+format+`","version":1,"scope":"database"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m, err := loadManifest(path)
+		if err != nil || m.Format != format {
+			t.Fatalf("format %q: got m=%#v err=%v", format, m, err)
+		}
 	}
 }
 
@@ -203,5 +218,90 @@ func writeBackupArchiveForTest(t *testing.T, archivePath string, files map[strin
 	}
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestExportAndImportSQLiteRoundTripPreservesIndexes(t *testing.T) {
+	ctx := context.Background()
+	sourcePath := filepath.Join(t.TempDir(), "source.sqlite3")
+	sourceDB, err := sql.Open("sqlite", "file:"+sourcePath+"?_busy_timeout=30000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sourceDB.Close()
+	if _, err := sourceDB.Exec(`CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT); CREATE UNIQUE INDEX ix_items_name ON items (name); INSERT INTO items (id, name) VALUES (1, 'alpha'), (2, 'beta')`); err != nil {
+		t.Fatal(err)
+	}
+
+	exporter := NewService(sourceDB, "sqlite", "sqlite:///"+filepath.ToSlash(sourcePath))
+	exported, err := exporter.Export(ctx, ScopeDatabase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(exported.Path)
+	if !strings.HasSuffix(exported.Filename, Extension) || !strings.HasSuffix(exported.Filename, ".nrbackup") {
+		t.Fatalf("unexpected exported filename: %#v", exported)
+	}
+
+	targetPath := filepath.Join(t.TempDir(), "target.sqlite3")
+	targetDB, err := sql.Open("sqlite", "file:"+targetPath+"?_busy_timeout=30000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer targetDB.Close()
+	if _, err := targetDB.Exec(`CREATE TABLE stale (id INTEGER PRIMARY KEY, value TEXT); INSERT INTO stale VALUES (1, 'old')`); err != nil {
+		t.Fatal(err)
+	}
+
+	importer := NewService(targetDB, "sqlite", "sqlite:///"+filepath.ToSlash(targetPath))
+	result, err := importer.Import(ctx, exported.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Scope != ScopeDatabase || result.TablesRestored != 1 || result.RowsRestored != 2 {
+		t.Fatalf("unexpected import result: %#v", result)
+	}
+	var indexCount int
+	if err := targetDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='ix_items_name'`).Scan(&indexCount); err != nil {
+		t.Fatal(err)
+	}
+	if indexCount != 1 {
+		t.Fatalf("expected restored index ix_items_name, got %d", indexCount)
+	}
+
+	// Verify legacy .rbbackup + rebecca-backup archives continue importing cleanly.
+	legacyPayload, err := json.Marshal(map[string]any{
+		"format":  LegacyFormat,
+		"version": Version,
+		"tables": []map[string]any{
+			{
+				"name":    "items",
+				"columns": []string{"id", "name"},
+				"rows":    []map[string]any{{"id": 9, "name": "legacy-rb"}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyManifest, err := json.Marshal(map[string]any{"format": LegacyFormat, "version": Version, "scope": ScopeDatabase})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyArchive := filepath.Join(t.TempDir(), "legacy.rbbackup")
+	writeBackupArchiveForTest(t, legacyArchive, map[string][]byte{
+		ManifestName:     legacyManifest,
+		DatabaseDumpName: legacyPayload,
+	})
+	legacyRes, err := importer.Import(ctx, legacyArchive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacyRes.RowsRestored != 1 || len(legacyRes.Warnings) == 0 {
+		t.Fatalf("unexpected legacy import result: %#v", legacyRes)
+	}
+	var restoredName string
+	if err := targetDB.QueryRow(`SELECT name FROM items WHERE id = 9`).Scan(&restoredName); err != nil || restoredName != "legacy-rb" {
+		t.Fatalf("expected legacy row restored, got name=%q err=%v", restoredName, err)
 	}
 }

@@ -57,7 +57,7 @@ describe("importNoraBackup", () => {
 		const progress: number[] = [];
 
 		const result = await importNoraBackup(
-			new File(["backup"], "test.rbbackup"),
+			new File(["backup"], "test.nrbackup"),
 			(percent) => progress.push(percent),
 		);
 
@@ -78,14 +78,14 @@ describe("importNoraBackup", () => {
 		vi.stubGlobal("XMLHttpRequest", FailedUploadRequest);
 
 		await expect(
-			importNoraBackup(new File(["backup"], "test.rbbackup")),
+			importNoraBackup(new File(["backup"], "test.nrbackup")),
 		).rejects.toMatchObject({
 			message: "backup upload timed out",
 			response: { status: 408, _data: { detail: "backup upload timed out" } },
 		});
 		expect(useAPIRequestErrors.getState().errors).toEqual([{ key: "POST /settings/backup/import", message: "backup upload timed out" }]);
 		vi.stubGlobal("XMLHttpRequest", UploadRequest);
-		await importNoraBackup(new File(["backup"], "test.rbbackup"));
+		await importNoraBackup(new File(["backup"], "test.nrbackup"));
 		expect(useAPIRequestErrors.getState().errors).toEqual([]);
 	});
 });

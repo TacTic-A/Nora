@@ -64,7 +64,7 @@ The panel version, **Restart panel**, **Backup**, and **Update panel** controls 
 
 ### Backup
 
-Nora exports a portable `.rbbackup` file that can be restored across SQLite, MySQL, and MariaDB installations.
+Nora exports a portable `.nrbackup` file (while also supporting imports of legacy `.rbbackup` files) that can be restored across SQLite, MySQL, and MariaDB installations.
 
 | Scope | Included data |
 | --- | --- |

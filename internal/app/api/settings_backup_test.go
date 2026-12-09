@@ -52,7 +52,7 @@ func TestBackupExportRoute(t *testing.T) {
 	if contentType := rec.Header().Get("Content-Type"); !strings.HasPrefix(contentType, backupapp.MediaType) {
 		t.Fatalf("unexpected media type: %s", contentType)
 	}
-	if disposition := rec.Header().Get("Content-Disposition"); !strings.Contains(disposition, ".rbbackup") {
+	if disposition := rec.Header().Get("Content-Disposition"); !strings.Contains(disposition, ".nrbackup") {
 		t.Fatalf("missing backup filename: %s", disposition)
 	}
 	if !tarGzipHasEntry(t, rec.Body.Bytes(), backupapp.ManifestName) || !tarGzipHasEntry(t, rec.Body.Bytes(), backupapp.DatabaseSQLiteName) {
@@ -70,33 +70,35 @@ func TestBackupImportRoute(t *testing.T) {
 	token := adminBearerToken(t, server, "pouria", "pass123")
 
 	archiveBytes := buildSQLiteBackupArchiveForRouteTest(t)
-	body := &bytes.Buffer{}
-	writer := multipart.NewWriter(body)
-	part, err := writer.CreateFormFile("file", "restore.rbbackup")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := part.Write(archiveBytes); err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
+	for _, filename := range []string{"restore.nrbackup", "restore.rbbackup"} {
+		body := &bytes.Buffer{}
+		writer := multipart.NewWriter(body)
+		part, err := writer.CreateFormFile("file", filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := part.Write(archiveBytes); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
 
-	req := httptest.NewRequest(http.MethodPost, "/api/settings/backup/import", body)
-	req.Header.Set("Authorization", token)
-	req.Header.Set("Content-Type", writer.FormDataContentType())
-	rec := httptest.NewRecorder()
-	server.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("import status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	var name string
-	if err := db.QueryRow(`SELECT name FROM backup_items WHERE id = 2`).Scan(&name); err != nil {
-		t.Fatal(err)
-	}
-	if name != "after" {
-		t.Fatalf("unexpected restored row: %s", name)
+		req := httptest.NewRequest(http.MethodPost, "/api/settings/backup/import", body)
+		req.Header.Set("Authorization", token)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		rec := httptest.NewRecorder()
+		server.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("import %s status=%d body=%s", filename, rec.Code, rec.Body.String())
+		}
+		var name string
+		if err := db.QueryRow(`SELECT name FROM backup_items WHERE id = 2`).Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		if name != "after" {
+			t.Fatalf("unexpected restored row for %s: %s", filename, name)
+		}
 	}
 }
 

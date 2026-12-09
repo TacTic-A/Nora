@@ -3,10 +3,12 @@ package backup
 import "time"
 
 const (
-	Format    = "nora-backup"
-	Version   = 1
-	Extension = ".rbbackup"
-	MediaType = "application/vnd.nora.backup"
+	Format          = "nora-backup"
+	LegacyFormat    = "rebecca-backup"
+	Version         = 1
+	Extension       = ".nrbackup"
+	LegacyExtension = ".rbbackup"
+	MediaType       = "application/vnd.nora.backup"
 
 	ScopeDatabase = "database"
 	ScopeFull     = "full"

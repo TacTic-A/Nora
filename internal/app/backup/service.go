@@ -339,10 +339,12 @@ func (s *Service) exportMySQL(ctx context.Context, outputPath string) error {
 	cmd.Stdout = out
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	runErr := cmd.Run()
+	closeErr := out.Close()
+	if runErr != nil {
 		return mysqlBackupCommandError("dump", stderr.String())
 	}
-	return nil
+	return closeErr
 }
 
 func (s *Service) restoreMySQL(ctx context.Context, payloadPath string) error {
@@ -512,11 +514,17 @@ func (s *Service) writeArchive(outputPath string, buildDir string, databaseArchi
 	if err != nil {
 		return err
 	}
-	defer file.Close()
 	gzipWriter := gzip.NewWriter(file)
-	defer gzipWriter.Close()
 	tarWriter := tar.NewWriter(gzipWriter)
-	defer tarWriter.Close()
+	closed := false
+	defer func() {
+		if closed {
+			return
+		}
+		_ = tarWriter.Close()
+		_ = gzipWriter.Close()
+		_ = file.Close()
+	}()
 
 	if err := addFileToTar(tarWriter, filepath.Join(buildDir, ManifestName), ManifestName); err != nil {
 		return err
@@ -524,23 +532,32 @@ func (s *Service) writeArchive(outputPath string, buildDir string, databaseArchi
 	if err := addFileToTar(tarWriter, filepath.Join(buildDir, databaseArchiveName), databaseArchiveName); err != nil {
 		return err
 	}
-	if scope != ScopeFull {
-		return nil
+	if scope == ScopeFull {
+		skips := s.activeSQLitePaths()
+		for _, root := range s.fileRoots {
+			if root.ArchiveName == "" || root.Path == "" {
+				continue
+			}
+			if _, err := os.Stat(root.Path); err != nil {
+				continue
+			}
+			archiveRoot := filepath.ToSlash(filepath.Join(FilesPrefix, root.ArchiveName))
+			if err := addTreeToTar(tarWriter, root.Path, archiveRoot, skips); err != nil {
+				return err
+			}
+		}
 	}
-	skips := s.activeSQLitePaths()
-	for _, root := range s.fileRoots {
-		if root.ArchiveName == "" || root.Path == "" {
-			continue
-		}
-		if _, err := os.Stat(root.Path); err != nil {
-			continue
-		}
-		archiveRoot := filepath.ToSlash(filepath.Join(FilesPrefix, root.ArchiveName))
-		if err := addTreeToTar(tarWriter, root.Path, archiveRoot, skips); err != nil {
-			return err
-		}
+	closed = true
+	if err := tarWriter.Close(); err != nil {
+		_ = gzipWriter.Close()
+		_ = file.Close()
+		return err
 	}
-	return nil
+	if err := gzipWriter.Close(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	return file.Close()
 }
 
 func (s *Service) restoreFileRoots(filesDir string) ([]string, []string, error) {
@@ -705,7 +722,7 @@ func (s *Service) restoreLegacyJSON(ctx context.Context, dumpPath string) (int, 
 	if err := json.Unmarshal(content, &payload); err != nil {
 		return 0, 0, nil, err
 	}
-	if payload.Format != Format {
+	if !isSupportedBackupFormat(payload.Format) {
 		return 0, 0, nil, Error{Message: "Invalid database payload format"}
 	}
 	if payload.Version != Version {
@@ -1042,10 +1059,36 @@ func restoreSQLiteLogically(ctx context.Context, target *sql.DB, sourcePath stri
 			return err
 		}
 	}
+	indexes, err := sqliteIndexDDLs(ctx, source)
+	if err != nil {
+		return err
+	}
+	for _, ddl := range indexes {
+		if _, err := tx.ExecContext(ctx, ddl); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, "PRAGMA foreign_keys=ON"); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func sqliteIndexDDLs(ctx context.Context, db *sql.DB) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	indexes := []string{}
+	for rows.Next() {
+		var ddl string
+		if err := rows.Scan(&ddl); err != nil {
+			return nil, err
+		}
+		indexes = append(indexes, ddl)
+	}
+	return indexes, rows.Err()
 }
 
 func sqliteColumns(ctx context.Context, db *sql.DB, table string) ([]string, error) {
@@ -1250,6 +1293,10 @@ func safeArchiveTarget(base string, name string) (string, error) {
 	return resolved, nil
 }
 
+func isSupportedBackupFormat(format string) bool {
+	return format == Format || format == LegacyFormat
+}
+
 func loadManifest(path string) (manifest, error) {
 	content, err := os.ReadFile(path)
 	if err != nil {
@@ -1259,7 +1306,7 @@ func loadManifest(path string) (manifest, error) {
 	if err := json.Unmarshal(content, &m); err != nil {
 		return manifest{}, err
 	}
-	if m.Format != Format {
+	if !isSupportedBackupFormat(m.Format) {
 		return manifest{}, Error{Message: "Invalid backup manifest format"}
 	}
 	if m.Version != Version {
@@ -1560,6 +1607,9 @@ func decodeLegacyValue(value any) any {
 		return value
 	}
 	marker, _ := object["__nora_type__"].(string)
+	if marker == "" {
+		marker, _ = object["__rebecca_type__"].(string)
+	}
 	raw := object["value"]
 	switch marker {
 	case "bytes":
