@@ -1,9 +1,33 @@
 {
   "schema_version": 1,
   "project": "Nora",
-  "latest": "dev-0c11259",
-  "updated_at": "2026-12-06T01:44:49Z",
+  "latest": "dev-c89ca5d",
+  "updated_at": "2026-12-09T07:59:22Z",
   "builds": [
+    {
+      "tag": "dev-c89ca5d",
+      "sha": "c89ca5d84232b637a160691d1853704a4a16f944",
+      "branch": "dev",
+      "workflow": "Binary Build",
+      "run_id": "48256371758",
+      "run_number": "49",
+      "created_at": "2026-12-09T07:59:22Z",
+      "release_tag": "dev-builds",
+      "assets": {
+        "windows-amd64": {
+          "name": "nora-windows-amd64-dev-c89ca5d.zip",
+          "url": "https://github.com/TacTic-A/Nora/releases/download/dev-builds/nora-windows-amd64-dev-c89ca5d.zip"
+        },
+        "linux-amd64": {
+          "name": "nora-linux-amd64-dev-c89ca5d.tar.gz",
+          "url": "https://github.com/TacTic-A/Nora/releases/download/dev-builds/nora-linux-amd64-dev-c89ca5d.tar.gz"
+        },
+        "linux-arm64": {
+          "name": "nora-linux-arm64-dev-c89ca5d.tar.gz",
+          "url": "https://github.com/TacTic-A/Nora/releases/download/dev-builds/nora-linux-arm64-dev-c89ca5d.tar.gz"
+        }
+      }
+    },
     {
       "tag": "dev-0c11259",
       "sha": "0c112599f00ebd6c58764ab8eb2a0361797f776f",
