@@ -3,7 +3,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { type SubmitStatus, useSubmitTimers } from "hooks/useSubmitTimers";
 import dayjs from "dayjs";
 import { Activity, Ban, Calendar, Check, ChevronDown, Copy, Key, LoaderCircle, Pencil, Plus, QrCode, RefreshCw, RotateCcw, Sliders, Sparkles, Trash2, User as UserIcon, UserPlus } from "lucide-react";
-import { type FC, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type FC, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Controller, type Resolver, useForm, useWatch } from "react-hook-form";
 import ReactApexChart from "react-apexcharts";
 import { useTranslation } from "react-i18next";
@@ -341,6 +341,60 @@ const UnitInput = ({
 	/>
 );
 
+/** Count populated optional metadata fields so the collapsed trigger can surface a summary badge. */
+const countMetadataValues = (values: {
+	group_id?: number | null;
+	tags?: string[];
+	note?: string | null;
+	telegram_id?: string | null;
+	contact_number?: string | null;
+}) =>
+	Number(Boolean(values.group_id)) +
+	Number(Boolean(values.tags && values.tags.length > 0)) +
+	Number(Boolean(values.note?.trim())) +
+	Number(Boolean(values.telegram_id?.trim())) +
+	Number(Boolean(values.contact_number?.trim()));
+
+/** Collapsible card wrapper with a unified trigger header for optional user dialog sections. */
+const CollapsibleSectionCard = ({
+	open,
+	onOpenChange,
+	icon,
+	title,
+	badgeCount = 0,
+	children,
+}: {
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	icon: ReactNode;
+	title: string;
+	badgeCount?: number;
+	children: ReactNode;
+}) => (
+	<SectionCard.Root className="p-3 sm:p-3.5">
+		<Collapsible open={open} onOpenChange={onOpenChange}>
+			<CollapsibleTrigger
+				className={cn(
+					"flex w-full items-center gap-2.5 text-start text-xs font-semibold text-[var(--nora-panel-text)] transition-colors",
+					open && "mb-2.5 border-b border-white/[0.06] pb-2",
+				)}
+			>
+				{icon}
+				<span className="min-w-0 flex-1 truncate">{title}</span>
+				{badgeCount > 0 ? (
+					<Badge variant="secondary" className="badge-soft-cyan text-cyan-300">
+						{badgeCount}
+					</Badge>
+				) : null}
+				<ChevronDown className={cn("size-4 shrink-0 text-[#8b949e] transition-transform", open && "rotate-180")} />
+			</CollapsibleTrigger>
+			<CollapsibleContent>
+				<SectionCard.Content className="space-y-2.5">{children}</SectionCard.Content>
+			</CollapsibleContent>
+		</Collapsible>
+	</SectionCard.Root>
+);
+
 export const UserDialog: FC<UserDialogProps> = () => {
 	const editingUser = useDashboard((state) => state.editingUser);
 	const isCreatingNewUser = useDashboard((state) => state.isCreatingNewUser);
@@ -382,7 +436,7 @@ export const UserDialog: FC<UserDialogProps> = () => {
 	const [usageFetched, setUsageFetched] = useState(false);
 	const [usage, setUsage] = useState(() => createUsageConfig(colorMode, t("userDialog.total")));
 	const [randomUsernameLoading, setRandomUsernameLoading] = useState(false);
-	const [otherInfoOpen, setOtherInfoOpen] = useState(false);
+	const [otherInfoOpen, setOtherInfoOpen] = useState(() => Boolean(editingUser && countMetadataValues(initialValues) > 0));
 	const [autoRenewOpen, setAutoRenewOpen] = useState(false);
 	const usageFetchSequence = useRef(0);
 	const { closeTimerRef: successCloseTimerRef, clearSubmitTimers, showSubmitError } = useSubmitTimers(setSubmitStatus);
@@ -404,9 +458,16 @@ export const UserDialog: FC<UserDialogProps> = () => {
 
 	const manualKeyEntryEnabled = useWatch({ control: form.control, name: "manual_key_entry" });
 	const usernameValue = useWatch({ control: form.control, name: "username" });
-	const [dataLimit, userStatus, expireValue] = useWatch({
+	const [dataLimit, userStatus, expireValue, watchedGroupId, watchedTags, watchedNote, watchedTelegramId, watchedContactNumber] = useWatch({
 		control: form.control,
-		name: ["data_limit", "status", "expire"],
+		name: ["data_limit", "status", "expire", "group_id", "tags", "note", "telegram_id", "contact_number"],
+	});
+	const metadataCount = countMetadataValues({
+		group_id: watchedGroupId,
+		tags: watchedTags,
+		note: watchedNote,
+		telegram_id: watchedTelegramId,
+		contact_number: watchedContactNumber,
 	});
 	const isOnHold = userStatus === "on_hold";
 	const hasExistingKey = Boolean(editingUser?.credential_key);
@@ -661,6 +722,7 @@ export const UserDialog: FC<UserDialogProps> = () => {
 				: [],
 		);
 		setRuleDraft(null);
+		setOtherInfoOpen(countMetadataValues(next) > 0);
 		setSelectedServiceId(editingUser.service_id ?? null);
 	}, [editingUser, form]);
 
@@ -1061,47 +1123,50 @@ export const UserDialog: FC<UserDialogProps> = () => {
 	};
 
 	const detailsTab = (
-		<div className="flex flex-col gap-4">
+		<div className="flex flex-col gap-3">
 			{statusNotice ? (
-				<Alert>
+				<Alert className="py-2.5">
 					<AlertDescription>{statusNotice}</AlertDescription>
 				</Alert>
 			) : null}
 			{isEditing && isServiceManagedUser ? (
-				<Alert>
+				<Alert className="py-2.5">
 					<AlertDescription>
 						{t("userDialog.serviceManagedNotice", { service: editingUser?.service_name ?? "" })}
 					</AlertDescription>
 				</Alert>
 			) : null}
 			{userManagementLocked ? (
-				<Alert variant="destructive">
+				<Alert variant="destructive" className="py-2.5">
 					<AlertDescription>{t("userDialog.managementLocked")}</AlertDescription>
 				</Alert>
 			) : null}
 			{showServiceSelector && !servicesLoading && !hasServices ? (
-				<Alert variant="destructive">
+				<Alert variant="destructive" className="py-2.5">
 					<AlertDescription>
 						{`${t("userDialog.noServicesAvailable")} ${t("userDialog.createServiceToManage")}`}
 					</AlertDescription>
 				</Alert>
 			) : null}
 
-			<div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+			<div className="grid grid-cols-1 gap-3 md:grid-cols-2">
 				{/* LEFT COLUMN */}
-				<div className="flex flex-col gap-4">
+				<div className="flex flex-col gap-3">
 					{/* Card 1: User Identity & Status */}
-					<SectionCard.Root>
-						<SectionCard.Header icon={<SectionCard.Icon variant="cyan"><UserIcon className="size-4" /></SectionCard.Icon>}>
+					<SectionCard.Root className="p-3 sm:p-3.5">
+						<SectionCard.Header
+							className="mb-2.5 pb-2"
+							icon={<SectionCard.Icon variant="cyan"><UserIcon className="size-4" /></SectionCard.Icon>}
+						>
 							<SectionCard.Title>{t("userDialog.identity") || "User Identity"}</SectionCard.Title>
-							<SectionCard.Description>{t("userDialog.identityDesc") || "Primary identifier and account status"}</SectionCard.Description>
 						</SectionCard.Header>
-						<SectionCard.Content>
+						<SectionCard.Content className="space-y-2.5">
 							<FormField
 								label={t("username")}
 								htmlFor="user-username"
 								error={errors.username?.message}
 								description={`${usernameValue?.length ?? 0}/32`}
+								className="gap-1.5"
 							>
 								<div className="relative">
 									<Input
@@ -1132,9 +1197,9 @@ export const UserDialog: FC<UserDialogProps> = () => {
 							</FormField>
 
 							{isEditing ? (
-								<FormField label={t("status")}>
+								<FormField label={t("status")} className="gap-1.5">
 									<div className="flex h-9 items-center justify-between rounded-lg border border-white/10 bg-[#0d1117] px-3">
-										<Badge variant="outline" className="badge-soft-cyan text-cyan-300 border-transparent">{t(`status.${userStatus}`)}</Badge>
+										<Badge variant="outline" className="badge-soft-cyan border-transparent text-cyan-300">{t(`status.${userStatus}`)}</Badge>
 										<Controller
 											name="status"
 											control={form.control}
@@ -1154,13 +1219,15 @@ export const UserDialog: FC<UserDialogProps> = () => {
 					</SectionCard.Root>
 
 					{/* Card 2: Expiry & Service Plan */}
-					<SectionCard.Root>
-						<SectionCard.Header icon={<SectionCard.Icon variant="amber"><Calendar className="size-4" /></SectionCard.Icon>}>
+					<SectionCard.Root className="p-3 sm:p-3.5">
+						<SectionCard.Header
+							className="mb-2.5 pb-2"
+							icon={<SectionCard.Icon variant="amber"><Calendar className="size-4" /></SectionCard.Icon>}
+						>
 							<SectionCard.Title>{t("userDialog.expirySection") || "Access & Expiry"}</SectionCard.Title>
-							<SectionCard.Description>{t("userDialog.expirySectionDesc") || "Validity period, on-hold duration, and service plan"}</SectionCard.Description>
 						</SectionCard.Header>
-						<SectionCard.Content>
-							<div className="flex min-w-0 flex-col gap-2">
+						<SectionCard.Content className="space-y-2.5">
+							<div className="flex min-w-0 flex-col gap-1.5">
 								<Label>{isOnHold ? t("expires.days") : t("userDialog.expiryDate")}</Label>
 								<div className="flex items-start gap-2">
 									<div className="min-w-0 flex-1">
@@ -1228,13 +1295,13 @@ export const UserDialog: FC<UserDialogProps> = () => {
 										type="button"
 										disabled={disabled}
 										onClick={toggleOnHold}
-										className={buttonVariants({ variant: isOnHold ? "default" : "outline" })}
+										className={cn(buttonVariants({ variant: isOnHold ? "default" : "outline" }), "shrink-0")}
 									>
 										{t("onHold.button")}
 									</button>
 								</div>
 								{isOnHold ? (
-									<div className="grid grid-cols-6 gap-1 [&>button]:w-full [&>button]:px-0">
+									<div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6 [&>button]:w-full [&>button]:px-0">
 										{ON_HOLD_QUICK_DAYS.map((days) => (
 											<button
 												key={days}
@@ -1261,6 +1328,7 @@ export const UserDialog: FC<UserDialogProps> = () => {
 							{showServiceSelector ? (
 								<FormField
 									label={t("userDialog.selectServiceLabel")}
+									className="gap-1.5"
 									description={
 										selectedService ? (
 											<span className="flex flex-col gap-0.5">
@@ -1309,7 +1377,7 @@ export const UserDialog: FC<UserDialogProps> = () => {
 									control={form.control}
 									name="data_limit_reset_strategy"
 									render={({ field }) => (
-										<FormField label={t("userDialog.periodicUsageReset")}>
+										<FormField label={t("userDialog.periodicUsageReset")} className="gap-1.5">
 											<Select
 												value={field.value}
 												onValueChange={field.onChange}
@@ -1335,12 +1403,14 @@ export const UserDialog: FC<UserDialogProps> = () => {
 
 					{/* Card 3: Security & Credentials */}
 					{hasExistingKey && canSetCustomKey ? (
-						<SectionCard.Root>
-							<SectionCard.Header icon={<SectionCard.Icon variant="purple"><Key className="size-4" /></SectionCard.Icon>}>
+						<SectionCard.Root className="p-3 sm:p-3.5">
+							<SectionCard.Header
+								className="mb-2.5 pb-2"
+								icon={<SectionCard.Icon variant="purple"><Key className="size-4" /></SectionCard.Icon>}
+							>
 								<SectionCard.Title>{t("userDialog.securitySection") || "Security & Credentials"}</SectionCard.Title>
-								<SectionCard.Description>{t("userDialog.securitySectionDesc") || "Custom credential key configuration"}</SectionCard.Description>
 							</SectionCard.Header>
-							<SectionCard.Content>
+							<SectionCard.Content className="space-y-2.5">
 								<Controller
 									name="manual_key_entry"
 									control={form.control}
@@ -1360,6 +1430,7 @@ export const UserDialog: FC<UserDialogProps> = () => {
 												label={t("userDialog.credentialKeyLabel")}
 												description={t("userDialog.manualKeyHelper")}
 												error={errors.credential_key?.message}
+												className="gap-1.5"
 											>
 												<Input
 													placeholder="35e4e39c7d5c4f4b8b71558e4f37ff53"
@@ -1380,14 +1451,16 @@ export const UserDialog: FC<UserDialogProps> = () => {
 				</div>
 
 				{/* RIGHT COLUMN */}
-				<div className="flex flex-col gap-4">
+				<div className="flex flex-col gap-3">
 					{/* Card 4: Traffic & Limits */}
-					<SectionCard.Root>
-						<SectionCard.Header icon={<SectionCard.Icon variant="teal"><Activity className="size-4" /></SectionCard.Icon>}>
+					<SectionCard.Root className="p-3 sm:p-3.5">
+						<SectionCard.Header
+							className="mb-2.5 pb-2"
+							icon={<SectionCard.Icon variant="teal"><Activity className="size-4" /></SectionCard.Icon>}
+						>
 							<SectionCard.Title>{t("userDialog.trafficSection") || "Traffic & Limits"}</SectionCard.Title>
-							<SectionCard.Description>{t("userDialog.trafficSectionDesc") || "Data transfer limits and network throttling"}</SectionCard.Description>
 						</SectionCard.Header>
-						<SectionCard.Content>
+						<SectionCard.Content className="space-y-2.5">
 							<Controller
 								control={form.control}
 								name="data_limit"
@@ -1396,6 +1469,7 @@ export const UserDialog: FC<UserDialogProps> = () => {
 										label={t("userDialog.dataLimit")}
 										description={remainingDataInfo ? `${t("userDialog.remainingDataLabel")}: ${remainingDataInfo}` : undefined}
 										error={errors.data_limit?.message}
+										className="gap-1.5"
 									>
 										<DataSizeField
 											id="user-data-limit"
@@ -1408,204 +1482,200 @@ export const UserDialog: FC<UserDialogProps> = () => {
 								)}
 							/>
 
-							{ipLimitEditable ? (
-								<Controller
-									control={form.control}
-									name="ip_limit"
-									rules={{
-										validate: (value) => {
-											if (value === null || value === undefined) return true;
-											if (typeof value !== "number" || Number.isNaN(value)) return t("userDialog.ipLimitValidation");
-											return value >= 0 ? true : t("userDialog.ipLimitValidation");
-										},
-									}}
-									render={({ field }) => (
-										<FormField label={t("userDialog.ipLimitLabel")} error={errors.ip_limit?.message}>
-											<NumberField
-												id="user-ip-limit" inputMode="numeric"
-												placeholder={t("userDialog.remainingDataUnlimited")}
-												value={typeof field.value === "number" && field.value > 0 ? String(field.value) : ""}
-												disabled={disabled}
-												invalid={!!errors.ip_limit}
-												onChange={(raw) => {
-													const trimmed = raw.trim();
-													if (!trimmed || trimmed === "-") {
-														field.onChange(null);
-														return;
-													}
-													const parsed = Number(trimmed);
-													if (Number.isNaN(parsed)) return;
-													field.onChange(parsed < 0 ? 0 : Math.floor(parsed));
-												}}
-											/>
-										</FormField>
-									)}
-								/>
-							) : null}
+							{ipLimitEditable || speedLimitEditable ? (
+								<div className={cn("grid gap-2.5", ipLimitEditable && speedLimitEditable ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1")}>
+									{ipLimitEditable ? (
+										<Controller
+											control={form.control}
+											name="ip_limit"
+											rules={{
+												validate: (value) => {
+													if (value === null || value === undefined) return true;
+													if (typeof value !== "number" || Number.isNaN(value)) return t("userDialog.ipLimitValidation");
+													return value >= 0 ? true : t("userDialog.ipLimitValidation");
+												},
+											}}
+											render={({ field }) => (
+												<FormField label={t("userDialog.ipLimitLabel")} error={errors.ip_limit?.message} className="gap-1.5">
+													<NumberField
+														id="user-ip-limit" inputMode="numeric"
+														placeholder={t("userDialog.remainingDataUnlimited")}
+														value={typeof field.value === "number" && field.value > 0 ? String(field.value) : ""}
+														disabled={disabled}
+														invalid={!!errors.ip_limit}
+														onChange={(raw) => {
+															const trimmed = raw.trim();
+															if (!trimmed || trimmed === "-") {
+																field.onChange(null);
+																return;
+															}
+															const parsed = Number(trimmed);
+															if (Number.isNaN(parsed)) return;
+															field.onChange(parsed < 0 ? 0 : Math.floor(parsed));
+														}}
+													/>
+												</FormField>
+											)}
+										/>
+									) : null}
 
-							{speedLimitEditable ? (
-								<Controller
-									control={form.control}
-									name="speed_limit"
-									render={({ field }) => (
-										<FormField label={t("userDialog.speedLimitLabel")} error={errors.speed_limit?.message}>
-											<UnitInput
-												value={typeof field.value === "number" && field.value > 0 ? String(field.value) : ""}
-												onChange={(raw) => {
-													const parsed = Number(raw.trim());
-													field.onChange(Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 100) / 100 : null);
-												}}
-												unit={SPEED_UNIT}
-												disabled={disabled}
-												invalid={!!errors.speed_limit}
-											/>
-										</FormField>
-									)}
-								/>
+									{speedLimitEditable ? (
+										<Controller
+											control={form.control}
+											name="speed_limit"
+											render={({ field }) => (
+												<FormField label={t("userDialog.speedLimitLabel")} error={errors.speed_limit?.message} className="gap-1.5">
+													<UnitInput
+														value={typeof field.value === "number" && field.value > 0 ? String(field.value) : ""}
+														onChange={(raw) => {
+															const parsed = Number(raw.trim());
+															field.onChange(Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 100) / 100 : null);
+														}}
+														unit={SPEED_UNIT}
+														disabled={disabled}
+														invalid={!!errors.speed_limit}
+													/>
+												</FormField>
+											)}
+										/>
+									) : null}
+								</div>
 							) : null}
 						</SectionCard.Content>
 					</SectionCard.Root>
 
 					{/* Card 5: Auto-Renewal Rules */}
-					<SectionCard.Root>
-						<SectionCard.Header icon={<SectionCard.Icon variant="blue"><RefreshCw className="size-4" /></SectionCard.Icon>}>
-							<SectionCard.Title>{t("autoRenew.title") || "Auto-Renewal Rules"}</SectionCard.Title>
-							<SectionCard.Description>{t("userDialog.autoRenewDesc") || "Rules for automated subscription renewal"}</SectionCard.Description>
-						</SectionCard.Header>
-						<SectionCard.Content>
-							<Collapsible
-								open={autoRenewOpen}
-								onOpenChange={(open) => {
-									setAutoRenewOpen(open);
-									if (open) scrollBodyToEnd();
-								}}
-								className="flex flex-col gap-3"
-							>
-								<CollapsibleTrigger className="flex items-center gap-2 text-sm font-medium">
-									{t("autoRenew.title")}
-									{autoRenewRules.length > 0 ? <Badge variant="secondary" className="badge-soft-cyan text-cyan-300">{autoRenewRules.length}</Badge> : null}
-									<ChevronDown className={cn("size-4 transition-transform", autoRenewOpen && "rotate-180")} />
-								</CollapsibleTrigger>
-								<CollapsibleContent className="flex flex-col gap-3">
-									{autoRenewRules.length === 0 && !ruleDraft ? (
-										<p className="text-sm text-[#8b949e]">{t("autoRenew.empty")}</p>
-									) : null}
-									{autoRenewRules.map((rule, idx) => {
-										const dayText = deriveDaysFromSeconds(rule.expire);
-										return (
-											<div key={rule.id} className="flex flex-col gap-1">
-												<div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0d1117] px-3 py-2 text-sm">
-													<span>
-														{rule.dataLimit !== null && rule.dataLimit !== undefined
-															? `${rule.dataLimit} ${DATA_UNIT}`
-															: t("userDialog.autoRenewUnlimited")}{" "}
-														· {dayText !== null ? `${dayText} ${DAYS_UNIT}` : t("userDialog.autoRenewUnlimited")}
-													</span>
-													<div className="flex items-center">
-														<button
-															type="button"
-															aria-label={t("edit")}
-															disabled={disabled}
-															onClick={() => startRuleDraft(idx)}
-															className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
-														>
-															<Pencil />
-														</button>
-														<button
-															type="button"
-															aria-label={t("delete")}
-															disabled={disabled}
-															onClick={() => deleteRule(idx)}
-															className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "text-destructive")}
-														>
-															<Trash2 />
-														</button>
-													</div>
-												</div>
-												{idx > 0 ? <p className="text-xs text-[#8b949e]">{t("autoRenew.queuedNote")}</p> : null}
-											</div>
-										);
-									})}
-
-									{ruleDraft ? (
-										<div className="grid grid-cols-1 gap-3 rounded-lg border border-white/10 bg-[#0d1117] p-3 sm:grid-cols-2">
-											<FormField label={t("userDialog.autoRenewDataLimit")}>
-												<UnitInput
-													value={ruleDraft.data}
-													unit={DATA_UNIT}
-													disabled={disabled}
-													onChange={(raw) => {
-														if (raw === "" || isDecimalDraft(raw)) setRuleDraft((draft) => draft && { ...draft, data: raw });
-													}}
-												/>
-											</FormField>
-											<FormField label={t("userDialog.autoRenewTimeLimit")}>
-												<UnitInput
-													value={ruleDraft.days}
-													unit={DAYS_UNIT} integer
-													disabled={disabled}
-													onChange={(raw) => {
-														if (raw === "" || isDecimalDraft(raw)) setRuleDraft((draft) => draft && { ...draft, days: raw });
-													}}
-												/>
-											</FormField>
-											<div className="flex flex-wrap gap-2 sm:col-span-2">
-												<button
-													type="button"
-													disabled={disabled}
-													onClick={() => setRuleDraft((draft) => draft && { ...draft, addRemaining: !draft.addRemaining })}
-													className={buttonVariants({ variant: ruleDraft.addRemaining ? "default" : "outline", size: "sm" })}
-												>
-													{ruleDraft.addRemaining
-														? t("userDialog.nextPlanAddRemainingTraffic")
-														: t("userDialog.autoRenewResetUsage")}
-												</button>
-												<button
-													type="button"
-													disabled={disabled}
-													onClick={() => setRuleDraft((draft) => draft && { ...draft, fireOnEither: !draft.fireOnEither })}
-													className={buttonVariants({ variant: ruleDraft.fireOnEither ? "default" : "outline", size: "sm" })}
-												>
-													{t("userDialog.nextPlanFireOnEither")}
-												</button>
-											</div>
-											<div className="flex justify-end gap-2 sm:col-span-2">
-												<button
-													type="button"
-													onClick={() => setRuleDraft(null)}
-													className={buttonVariants({ variant: "outline", size: "sm" })}
-												>
-													{t("cancel")}
-												</button>
-												<button type="button" disabled={disabled} onClick={saveRuleDraft} className={buttonVariants({ variant: "soft-cyan", size: "sm" })}>
-													{ruleDraft.index !== null ? t("save") : t("add")}
-												</button>
-											</div>
+					<CollapsibleSectionCard
+						open={autoRenewOpen}
+						onOpenChange={(open) => {
+							setAutoRenewOpen(open);
+							if (open) scrollBodyToEnd();
+						}}
+						icon={<SectionCard.Icon variant="blue"><RefreshCw className="size-4" /></SectionCard.Icon>}
+						title={t("autoRenew.title") || "Auto-Renewal Rules"}
+						badgeCount={autoRenewRules.length}
+					>
+						{autoRenewRules.length === 0 && !ruleDraft ? (
+							<p className="text-xs text-[#8b949e]">{t("autoRenew.empty")}</p>
+						) : null}
+						{autoRenewRules.map((rule, idx) => {
+							const dayText = deriveDaysFromSeconds(rule.expire);
+							return (
+								<div key={rule.id} className="flex flex-col gap-1">
+									<div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0d1117] px-3 py-1.5 text-sm">
+										<span>
+											{rule.dataLimit !== null && rule.dataLimit !== undefined
+												? `${rule.dataLimit} ${DATA_UNIT}`
+												: t("userDialog.autoRenewUnlimited")}{" "}
+											· {dayText !== null ? `${dayText} ${DAYS_UNIT}` : t("userDialog.autoRenewUnlimited")}
+										</span>
+										<div className="flex items-center">
+											<button
+												type="button"
+												aria-label={t("edit")}
+												disabled={disabled}
+												onClick={() => startRuleDraft(idx)}
+												className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
+											>
+												<Pencil />
+											</button>
+											<button
+												type="button"
+												aria-label={t("delete")}
+												disabled={disabled}
+												onClick={() => deleteRule(idx)}
+												className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "text-destructive")}
+											>
+												<Trash2 />
+											</button>
 										</div>
-									) : (
-										<button
-											type="button"
-											disabled={disabled}
-											onClick={() => startRuleDraft(null)}
-											className={cn(buttonVariants({ variant: "outline", size: "sm" }), "self-start")}
-										>
-											<Plus />
-											{t("add")}
-										</button>
-									)}
-								</CollapsibleContent>
-							</Collapsible>
-						</SectionCard.Content>
-					</SectionCard.Root>
+									</div>
+									{idx > 0 ? <p className="text-xs text-[#8b949e]">{t("autoRenew.queuedNote")}</p> : null}
+								</div>
+							);
+						})}
+
+						{ruleDraft ? (
+							<div className="grid grid-cols-1 gap-2.5 rounded-lg border border-white/10 bg-[#0d1117] p-2.5 sm:grid-cols-2">
+								<FormField label={t("userDialog.autoRenewDataLimit")} className="gap-1.5">
+									<UnitInput
+										value={ruleDraft.data}
+										unit={DATA_UNIT}
+										disabled={disabled}
+										onChange={(raw) => {
+											if (raw === "" || isDecimalDraft(raw)) setRuleDraft((draft) => draft && { ...draft, data: raw });
+										}}
+									/>
+								</FormField>
+								<FormField label={t("userDialog.autoRenewTimeLimit")} className="gap-1.5">
+									<UnitInput
+										value={ruleDraft.days}
+										unit={DAYS_UNIT} integer
+										disabled={disabled}
+										onChange={(raw) => {
+											if (raw === "" || isDecimalDraft(raw)) setRuleDraft((draft) => draft && { ...draft, days: raw });
+										}}
+									/>
+								</FormField>
+								<div className="flex flex-wrap gap-2 sm:col-span-2">
+									<button
+										type="button"
+										disabled={disabled}
+										onClick={() => setRuleDraft((draft) => draft && { ...draft, addRemaining: !draft.addRemaining })}
+										className={buttonVariants({ variant: ruleDraft.addRemaining ? "default" : "outline", size: "sm" })}
+									>
+										{ruleDraft.addRemaining
+											? t("userDialog.nextPlanAddRemainingTraffic")
+											: t("userDialog.autoRenewResetUsage")}
+									</button>
+									<button
+										type="button"
+										disabled={disabled}
+										onClick={() => setRuleDraft((draft) => draft && { ...draft, fireOnEither: !draft.fireOnEither })}
+										className={buttonVariants({ variant: ruleDraft.fireOnEither ? "default" : "outline", size: "sm" })}
+									>
+										{t("userDialog.nextPlanFireOnEither")}
+									</button>
+								</div>
+								<div className="flex justify-end gap-2 sm:col-span-2">
+									<button
+										type="button"
+										onClick={() => setRuleDraft(null)}
+										className={buttonVariants({ variant: "outline", size: "sm" })}
+									>
+										{t("cancel")}
+									</button>
+									<button type="button" disabled={disabled} onClick={saveRuleDraft} className={buttonVariants({ variant: "soft-cyan", size: "sm" })}>
+										{ruleDraft.index !== null ? t("save") : t("add")}
+									</button>
+								</div>
+							</div>
+						) : (
+							<button
+								type="button"
+								disabled={disabled}
+								onClick={() => startRuleDraft(null)}
+								className={cn(buttonVariants({ variant: "outline", size: "sm" }), "self-start")}
+							>
+								<Plus />
+								{t("add")}
+							</button>
+						)}
+					</CollapsibleSectionCard>
 
 					{/* Card 6: Additional Metadata & Contacts */}
-					<SectionCard.Root>
-						<SectionCard.Header icon={<SectionCard.Icon variant="gray"><Sliders className="size-4" /></SectionCard.Icon>}>
-							<SectionCard.Title>{t("otherInfo.title") || "Additional Metadata & Contacts"}</SectionCard.Title>
-							<SectionCard.Description>{t("userDialog.metadataDesc") || "Labels, administrative notes, and contact methods"}</SectionCard.Description>
-						</SectionCard.Header>
-						<SectionCard.Content>
-							<FormField label={t("groups.group")}>
+					<CollapsibleSectionCard
+						open={otherInfoOpen}
+						onOpenChange={(open) => {
+							setOtherInfoOpen(open);
+							if (open) scrollBodyToEnd();
+						}}
+						icon={<SectionCard.Icon variant="gray"><Sliders className="size-4" /></SectionCard.Icon>}
+						title={t("otherInfo.title") || "Additional Metadata & Contacts"}
+						badgeCount={metadataCount}
+					>
+						<div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+							<FormField label={t("groups.group")} className="gap-1.5">
 								<Controller
 									control={form.control}
 									name="group_id"
@@ -1614,7 +1684,7 @@ export const UserDialog: FC<UserDialogProps> = () => {
 									)}
 								/>
 							</FormField>
-							<FormField label={t("tags.title")}>
+							<FormField label={t("tags.title")} className="gap-1.5">
 								<Controller
 									control={form.control}
 									name="tags"
@@ -1627,19 +1697,19 @@ export const UserDialog: FC<UserDialogProps> = () => {
 									)}
 								/>
 							</FormField>
-							<FormField label={t("fields.note")} error={errors.note?.message}>
-								<Textarea {...form.register("note")} />
+						</div>
+						<FormField label={t("fields.note")} error={errors.note?.message} className="gap-1.5">
+							<Textarea className="min-h-14" {...form.register("note")} />
+						</FormField>
+						<div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+							<FormField label={t("fields.telegramId")} error={errors.telegram_id?.message} className="gap-1.5">
+								<Input dir="ltr" {...form.register("telegram_id")} />
 							</FormField>
-							<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-								<FormField label={t("fields.telegramId")} error={errors.telegram_id?.message}>
-									<Input dir="ltr" {...form.register("telegram_id")} />
-								</FormField>
-								<FormField label={t("fields.contactNumber")} error={errors.contact_number?.message}>
-									<Input dir="ltr" {...form.register("contact_number")} />
-								</FormField>
-							</div>
-						</SectionCard.Content>
-					</SectionCard.Root>
+							<FormField label={t("fields.contactNumber")} error={errors.contact_number?.message} className="gap-1.5">
+								<Input dir="ltr" {...form.register("contact_number")} />
+							</FormField>
+						</div>
+					</CollapsibleSectionCard>
 				</div>
 			</div>
 
@@ -1753,7 +1823,7 @@ export const UserDialog: FC<UserDialogProps> = () => {
 					fetchUsageWithFilter(query);
 				}}
 			/>
-			<div className="w-full md:w-[70%]">
+			<div className="w-full max-w-sm">
 				<ReactApexChart options={usage.options} series={usage.series} type="donut" />
 			</div>
 		</div>
@@ -1770,11 +1840,11 @@ export const UserDialog: FC<UserDialogProps> = () => {
 		>
 			<DialogContent
 				dir={isRTL ? "rtl" : "ltr"}
-				className="flex max-h-[min(840px,calc(100dvh-3rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl lg:max-w-5xl rounded-[20px] border border-white/[0.08] bg-[#161b22] text-[var(--nora-panel-text)] shadow-2xl max-md:inset-x-3 max-md:w-auto max-md:top-[3rem] max-md:bottom-16 max-md:max-h-none max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0"
+				className="flex w-[calc(100vw-1rem)] max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#161b22] p-0 text-[var(--nora-panel-text)] shadow-2xl sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:max-h-[min(740px,calc(100dvh-3rem))] lg:max-w-[780px]"
 			>
 				<form onSubmit={form.handleSubmit(submit)} className="flex min-h-0 flex-1 flex-col">
-					<DialogHeader className="sticky top-0 z-20 flex-row items-center gap-3 border-b border-white/[0.06] bg-[#161b22]/95 backdrop-blur-md px-6 py-4 pe-12 text-start sm:text-start">
-						<div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary badge-soft-cyan text-cyan-400">
+					<DialogHeader className="sticky top-0 z-20 flex-row items-center gap-2.5 border-b border-white/[0.06] bg-[#161b22]/95 px-4 py-3 pe-11 text-start backdrop-blur-md sm:px-5 sm:py-3.5 sm:text-start">
+						<div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary badge-soft-cyan text-cyan-400">
 							{isEditing ? <Pencil className="size-4" /> : <UserPlus className="size-4" />}
 						</div>
 						<div className="min-w-0">
@@ -1789,8 +1859,8 @@ export const UserDialog: FC<UserDialogProps> = () => {
 
 					<Tabs value={tab} onValueChange={handleTabChange} className="flex min-h-0 flex-1 flex-col">
 						{isEditing ? (
-							<div className="border-b border-white/[0.06] px-6 pt-3 pb-3 bg-white/[0.01]">
-								<TabsList className="w-full bg-[#0d1117] border border-white/[0.08] p-1">
+							<div className="border-b border-white/[0.06] bg-white/[0.01] px-4 py-2 sm:px-5 sm:py-2.5">
+								<TabsList className="w-full border border-white/[0.08] bg-[#0d1117] p-1">
 									<TabsTrigger value="details">{t("details")}</TabsTrigger>
 									{canViewTraffic ? <TabsTrigger value="usage">{t("userDialog.tabs.usage")}</TabsTrigger> : null}
 									<TabsTrigger value="links">{t("userDialog.tabs.links")}</TabsTrigger>
@@ -1798,9 +1868,9 @@ export const UserDialog: FC<UserDialogProps> = () => {
 							</div>
 						) : null}
 
-						<div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+						<div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5 sm:px-5 sm:py-4">
 							{limitReached ? (
-								<Alert variant="destructive" className="mb-4">
+								<Alert variant="destructive" className="mb-3 py-2.5">
 									<AlertDescription>
 										{usersLimit && usersLimit > 0
 											? t("userDialog.limitReachedBody", { limit: usersLimit, active: activeUsersCount ?? usersLimit })
@@ -1821,7 +1891,7 @@ export const UserDialog: FC<UserDialogProps> = () => {
 						</div>
 					</Tabs>
 
-					<DialogFooter className="sticky bottom-0 z-20 flex-row flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] bg-[#161b22]/95 backdrop-blur-md px-6 py-3.5">
+					<DialogFooter className="sticky bottom-0 z-20 flex-row flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] bg-[#161b22]/95 px-4 py-3 backdrop-blur-md sm:px-5">
 						<div className="flex flex-wrap items-center gap-1.5">
 							{isEditing && canDeleteUsersVisible ? (
 								<DeleteConfirmDialog
