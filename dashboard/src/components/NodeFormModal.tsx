@@ -79,6 +79,21 @@ const getFirstInputError = (value: unknown): string | undefined => {
 	return undefined;
 };
 
+const utf8Encoder = new TextEncoder();
+
+const hasInvalidProxyHost = (rawHost: string) => {
+	const host = rawHost.trim();
+	if (!host) return false;
+	if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(host) || /\s/.test(host) || host.includes("/")) {
+		return true;
+	}
+	// Reject host:port while allowing bare or bracketed IPv6 literals.
+	const colonCount = (host.match(/:/g) ?? []).length;
+	if (colonCount === 1) return true;
+	if (host.startsWith("[") && !host.endsWith("]")) return true;
+	return false;
+};
+
 const isValidPort = (port: number | null) =>
 	port != null && Number.isInteger(port) && port > 0 && port <= 65535;
 
@@ -142,12 +157,46 @@ const EditableNodeSchema = z
 				path: [path, "host"],
 				message: "Proxy host is required",
 			});
+		} else if (hasInvalidProxyHost(proxy.host)) {
+			ctx.addIssue({
+				code: "custom",
+				path: [path, "host"],
+				message: "Enter only a hostname or IP in the proxy host field (enter the port separately)",
+			});
 		}
 		if (!isValidPort(proxy.port)) {
 			ctx.addIssue({
 				code: "custom",
 				path: [path, "port"],
 				message: "Proxy port is required",
+			});
+		}
+		if (!proxy.clearPassword && proxy.password && !proxy.username) {
+			ctx.addIssue({
+				code: "custom",
+				path: [path, "username"],
+				message: "Proxy username is required when a password is set",
+			});
+		}
+		if (proxy.type === "http" && proxy.username.includes(":")) {
+			ctx.addIssue({
+				code: "custom",
+				path: [path, "username"],
+				message: "HTTP proxy username cannot contain ':'",
+			});
+		}
+		if (utf8Encoder.encode(proxy.username).length > 255) {
+			ctx.addIssue({
+				code: "custom",
+				path: [path, "username"],
+				message: "Proxy username must be at most 255 bytes",
+			});
+		}
+		if (!proxy.clearPassword && utf8Encoder.encode(proxy.password).length > 255) {
+			ctx.addIssue({
+				code: "custom",
+				path: [path, "password"],
+				message: "Proxy password must be at most 255 bytes",
 			});
 		}
 	});
@@ -667,13 +716,25 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 														)}
 													/>
 												</FormField>
-												<FormField htmlFor={`${proxyId}-username`} label={t("nodes.proxyUsername")}>
-													<UiInput id={`${proxyId}-username`} dir="ltr" autoComplete="off" className="font-mono" {...form.register(`${proxyPath}.username`)} />
+												<FormField
+													htmlFor={`${proxyId}-username`}
+													label={t("nodes.proxyUsername")}
+													error={getInputError(proxyErrors?.username)}
+												>
+													<UiInput
+														id={`${proxyId}-username`}
+														dir="ltr"
+														autoComplete="off"
+														className="font-mono"
+														aria-invalid={Boolean(proxyErrors?.username) || undefined}
+														{...form.register(`${proxyPath}.username`)}
+													/>
 												</FormField>
 												<FormField
 													htmlFor={`${proxyId}-password`}
 													label={t("nodes.proxyPassword")}
 													description={hasProxyPassword ? t("admins.passwordOptionalHint") : undefined}
+													error={getInputError(proxyErrors?.password)}
 												>
 													<UiInput
 														id={`${proxyId}-password`}
@@ -682,6 +743,7 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 														autoComplete="new-password"
 														disabled={clearProxyPassword}
 														className="font-mono"
+														aria-invalid={Boolean(proxyErrors?.password) || undefined}
 														{...form.register(`${proxyPath}.password`)}
 													/>
 												</FormField>
