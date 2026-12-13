@@ -30,6 +30,7 @@ func createSettingsTables(t *testing.T, db *sql.DB) {
 			record_node_user_usages INTEGER NOT NULL DEFAULT 1,
 			subscription_read_only INTEGER NOT NULL DEFAULT 0,
 			api_docs_enabled INTEGER NOT NULL DEFAULT 0,
+			user_speed_limit_enabled INTEGER NOT NULL DEFAULT 1,
 			phpmyadmin_enabled INTEGER NOT NULL DEFAULT 0,
 			phpmyadmin_port INTEGER NOT NULL DEFAULT 8080,
 			phpmyadmin_path TEXT NOT NULL DEFAULT '/phpmyadmin/',
@@ -261,8 +262,8 @@ func TestSettingsPanelRoutes(t *testing.T) {
 }
 
 func TestRuntimeSettingsRoutes(t *testing.T) {
-	server, db := testAdminServer(t)
-	createSettingsTables(t, db)
+	server := newMigratedAPIServer(t)
+	db := server.db
 	insertMasterAPIAdmin(t, db, 1, "pouria", "pass123", adminapp.RoleFullAccess, adminapp.StatusActive)
 	insertMasterAPIAdmin(t, db, 2, "seller", "pass123", adminapp.RoleStandard, adminapp.StatusActive)
 

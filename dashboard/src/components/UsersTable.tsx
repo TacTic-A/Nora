@@ -74,12 +74,12 @@ const USER_STATUS_TEXT_COLORS: Partial<Record<UserListItem["status"], string>> =
 const UserSpeed: FC<{ user: UserListItem }> = ({ user }) => {
 	const { t } = useTranslation();
 	const upload =
-		useDashboard((state) => state.liveUserStats[user.username]?.upload_speed) ??
+		useDashboard((state) => state.liveUserStats[user.id]?.upload_speed) ??
 		user.upload_speed ??
 		0;
 	const download =
 		useDashboard(
-			(state) => state.liveUserStats[user.username]?.download_speed,
+			(state) => state.liveUserStats[user.id]?.download_speed,
 		) ??
 		user.download_speed ??
 		0;
@@ -96,14 +96,14 @@ const UserSpeed: FC<{ user: UserListItem }> = ({ user }) => {
 
 const UserPresence: FC<{ user: UserListItem }> = ({ user }) => {
 	const isOnline = useDashboard(
-		(state) => state.liveUserStats[user.username]?.is_online,
+		(state) => state.liveUserStats[user.id]?.is_online,
 	);
 	return <UserOnlineBadge isOnline={isOnline ?? user.is_online} />;
 };
 
 const MobileUserOnlineDot: FC<{ user: UserListItem }> = ({ user }) => {
 	const liveIsOnline = useDashboard(
-		(state) => state.liveUserStats[user.username]?.is_online,
+		(state) => state.liveUserStats[user.id]?.is_online,
 	);
 	const isOnline = liveIsOnline ?? user.is_online;
 	return (
@@ -377,47 +377,48 @@ export const UsersTable: FC<UsersTableProps> = ({
 			filters.serviceId,
 	);
 	const [contextAction, setContextAction] = useState<string | null>(null);
-	const [expandedUsername, setExpandedUsername] = useState<string | null>(null);
-	const [selectedUsernames, setSelectedUsernames] = useState<string[]>([]);
+	const [expandedUserId, setExpandedUserId] = useState<number | null>(null);
+	const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
 	const [bulkAction, setBulkAction] = useState<string | null>(null);
 	const [isBulkResetOpen, setIsBulkResetOpen] = useState(false);
 	const [userPendingDelete, setUserPendingDelete] = useState<UserListItem | null>(null);
 	const [ipDialog, setIPDialog] = useState<{
+		id: number;
 		username: string;
 		records: UserIPRecord[];
 		error?: string;
 	} | null>(null);
 
-	const visibleUsernames = useMemo(
-		() => usersResponse.users.map((user) => user.username),
+	const visibleUserIds = useMemo(
+		() => usersResponse.users.map((user) => String(user.id)),
 		[usersResponse.users],
 	);
-	const visibleUsernameSet = useMemo(
-		() => new Set(visibleUsernames),
-		[visibleUsernames],
+	const visibleUserIdSet = useMemo(
+		() => new Set(visibleUserIds),
+		[visibleUserIds],
 	);
-	const selectedUsernameSet = useMemo(
-		() => new Set(selectedUsernames),
-		[selectedUsernames],
+	const selectedUserIdSet = useMemo(
+		() => new Set(selectedUserIds),
+		[selectedUserIds],
 	);
 	const selectedUsers = useMemo(
 		() =>
 			usersResponse.users.filter((user) =>
-				selectedUsernameSet.has(user.username),
+				selectedUserIdSet.has(String(user.id)),
 			),
-		[usersResponse.users, selectedUsernameSet],
+		[usersResponse.users, selectedUserIdSet],
 	);
 	const selectedUsersManagementLocked = selectedUsers.some((user) =>
 		isUserManagementLocked(userData, user.service_id),
 	);
 
 	useEffect(() => {
-		setSelectedUsernames((prev) =>
-			prev.filter((username) => visibleUsernameSet.has(username)),
+		setSelectedUserIds((prev) =>
+			prev.filter((id) => visibleUserIdSet.has(id)),
 		);
-	}, [visibleUsernameSet]);
+	}, [visibleUserIdSet]);
 
-	const clearSelectedUsers = () => setSelectedUsernames([]);
+	const clearSelectedUsers = () => setSelectedUserIds([]);
 
 	const statusBreakdown = useMemo(() => {
 		if (usersResponse.status_breakdown) {
@@ -455,7 +456,7 @@ export const UsersTable: FC<UsersTableProps> = ({
 		const currentLimit = user.data_limit ?? 0;
 		if (currentLimit <= 0) return;
 		try {
-			await fetch(`/v2/users/${encodeURIComponent(user.username)}`, {
+			await fetch(`/users/by-id/${user.id}`, {
 				method: "PUT",
 				body: { data_limit: currentLimit + deltaBytes },
 			});
@@ -474,7 +475,7 @@ export const UsersTable: FC<UsersTableProps> = ({
 		try {
 			const secondsToAdd = days * 86400;
 			const nextExpire = Math.floor(user.expire + secondsToAdd);
-			await fetch(`/v2/users/${encodeURIComponent(user.username)}`, {
+			await fetch(`/users/by-id/${user.id}`, {
 				method: "PUT",
 				body: { expire: nextExpire },
 			});
@@ -492,7 +493,7 @@ export const UsersTable: FC<UsersTableProps> = ({
 		if (!canToggleUserStatus || user.status === "disabled") return;
 		setContextAction("disable");
 		try {
-			await fetch(`/v2/users/${encodeURIComponent(user.username)}`, {
+			await fetch(`/users/by-id/${user.id}`, {
 				method: "PUT",
 				body: { status: "disabled" },
 			});
@@ -510,7 +511,7 @@ export const UsersTable: FC<UsersTableProps> = ({
 		if (!canToggleUserStatus || user.status !== "disabled") return;
 		setContextAction("enable");
 		try {
-			await fetch(`/v2/users/${encodeURIComponent(user.username)}`, {
+			await fetch(`/users/by-id/${user.id}`, {
 				method: "PUT",
 				body: { status: "active" },
 			});
@@ -555,16 +556,16 @@ export const UsersTable: FC<UsersTableProps> = ({
 
 	const handleGetIPs = async (user: UserListItem) => {
 		setContextAction("ips");
-		setIPDialog({ username: user.username, records: [] });
+		setIPDialog({ id: user.id, username: user.username, records: [] });
 		closeContextMenu();
 		try {
 			const response = await fetch<UserIPsResponse>(
-				`/user/${encodeURIComponent(user.username)}/ips`,
+				`/users/by-id/${user.id}/ips`,
 			);
 			setIPDialog((current) =>
-				current?.username === user.username
+				current?.id === user.id
 					? {
-							username: user.username,
+							...current,
 							records: deduplicateUserIPRecords(response.ips || []),
 						}
 					: current,
@@ -573,7 +574,7 @@ export const UsersTable: FC<UsersTableProps> = ({
 			const message =
 				error?.data?.detail || error?.message || t("usersTable.getIpsFailed");
 			setIPDialog((current) =>
-				current?.username === user.username
+				current?.id === user.id
 					? { ...current, error: message }
 					: current,
 			);
@@ -656,7 +657,7 @@ export const UsersTable: FC<UsersTableProps> = ({
 			"disable",
 			bulkDisableTargets,
 			(user) =>
-				fetch(`/v2/users/${encodeURIComponent(user.username)}`, {
+				fetch(`/users/by-id/${user.id}`, {
 					method: "PUT",
 					body: { status: "disabled" },
 				}),
@@ -668,7 +669,7 @@ export const UsersTable: FC<UsersTableProps> = ({
 			"enable",
 			bulkEnableTargets,
 			(user) =>
-				fetch(`/v2/users/${encodeURIComponent(user.username)}`, {
+				fetch(`/users/by-id/${user.id}`, {
 					method: "PUT",
 					body: { status: "active" },
 				}),
@@ -1066,6 +1067,7 @@ export const UsersTable: FC<UsersTableProps> = ({
 		const actions: DataTableRowAction<UserListItem>[] = [
 			{
 				id: "copy-subscription",
+				pinned: true,
 				label: t("usersTable.copyLink"),
 				icon: <SubscriptionLinkIcon />,
 				disabled: !subscriptionLink,
@@ -1073,6 +1075,7 @@ export const UsersTable: FC<UsersTableProps> = ({
 			},
 			{
 				id: "copy-configs",
+				pinned: true,
 				label: t("usersTable.copyConfigs"),
 				icon: <CopyIcon />,
 				disabled: configLinks.length === 0,
@@ -1099,6 +1102,7 @@ export const UsersTable: FC<UsersTableProps> = ({
 		if (canOpenUserDialog && !rowManagementLocked) {
 			actions.push({
 				id: "edit",
+				pinned: true,
 				label: t("userDialog.editUser"),
 				icon: <EditIcon />,
 				onClick: () => onEditingUser(user),
@@ -1177,6 +1181,7 @@ export const UsersTable: FC<UsersTableProps> = ({
 		if (canMutateRow) {
 			actions.push({
 				id: "set-data-limit",
+				pinned: true,
 				label: t("usersTable.setDataLimit"),
 				icon: <DataLimitIcon />,
 				onClick: () =>
@@ -1205,6 +1210,7 @@ export const UsersTable: FC<UsersTableProps> = ({
 		if (canMutateRow) {
 			actions.push({
 				id: "set-expiry",
+				pinned: true,
 				label: t("usersTable.setExpiry"),
 				icon: <ExpiryIcon />,
 				onClick: () =>
@@ -1355,7 +1361,7 @@ export const UsersTable: FC<UsersTableProps> = ({
 						ariaLabel={t("users")}
 						data={usersResponse.users}
 						columns={userColumns}
-						getRowId={(user) => user.username}
+						getRowId={(user) => String(user.id)}
 						loading={loading}
 						loadingRows={rowsToRender}
 						emptyState={
@@ -1368,10 +1374,10 @@ export const UsersTable: FC<UsersTableProps> = ({
 						}
 						enableSelection
 						columnVisibility={columnVisibility}
-						selectedRowIds={selectedUsernames}
+						selectedRowIds={selectedUserIds}
 						selectedRows={selectedUsers}
 						selectedCount={selectedUsers.length}
-						onSelectionChange={(rowIds) => setSelectedUsernames(rowIds)}
+						onSelectionChange={(rowIds) => setSelectedUserIds(rowIds)}
 						rowActions={getUserRowActions}
 						renderRowActions={(user) => (
 							<ActionButtons
@@ -1399,14 +1405,14 @@ export const UsersTable: FC<UsersTableProps> = ({
 						onRowClick={
 							isDesktop
 								? (user) =>
-										setExpandedUsername((current) =>
-											current === user.username ? null : user.username,
+										setExpandedUserId((current) =>
+											current === user.id ? null : user.id,
 										)
 								: undefined
 						}
 						isRowExpanded={
 							isDesktop
-								? (user) => expandedUsername === user.username
+								? (user) => expandedUserId === user.id
 								: undefined
 						}
 						renderExpandedRow={isDesktop ? renderExpandedUser : undefined}

@@ -143,7 +143,7 @@ func TestMaintenanceInfoBinaryAndDockerMock(t *testing.T) {
 		info.Panel.Update.Target == nil ||
 		*info.Panel.Update.Target != "dev-abcdef0" ||
 		info.Node != nil ||
-		info.NodeUpdate.Repo != "norapanel/Nora-node" {
+		info.NodeUpdate.Repo != "TacTic-A/Nora-node" {
 		t.Fatalf("unexpected maintenance info: %#v", info)
 	}
 	rec = adminJSONRequest(t, server, http.MethodGet, "/api/maintenance/builds?target=node", token, "")
@@ -163,7 +163,7 @@ func TestMaintenanceInfoBinaryAndDockerMock(t *testing.T) {
 			Mode:        "docker",
 			InstallMode: "docker",
 			Service:     "nora",
-			Image:       "norapanel/nora",
+			Image:       "TacTic-A/nora",
 			Channel:     "unknown",
 			Binary:      map[string]any{},
 		}},
@@ -253,7 +253,7 @@ func TestMaintenanceActionsAcceptedAndValidated(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &updateResponse); err != nil {
 		t.Fatal(err)
 	}
-	if updateResponse.Status != "accepted" || updateResponse.Operation.Action != "update" || updateResponse.Operation.Progress == nil || *updateResponse.Operation.Progress != 42 {
+	if updateResponse.Status != "accepted" || updateResponse.Operation.Action != "update" || !updateResponse.Operation.Restarting || updateResponse.Operation.Progress == nil || *updateResponse.Operation.Progress != 100 {
 		t.Fatalf("unexpected update operation response: %#v", updateResponse)
 	}
 	rec = adminJSONRequest(t, server, http.MethodGet, "/api/maintenance/status", token, "")
@@ -264,7 +264,7 @@ func TestMaintenanceActionsAcceptedAndValidated(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
 		t.Fatal(err)
 	}
-	if status.Action != "update" || status.Progress == nil || *status.Progress != 42 {
+	if status.ID != updateResponse.Operation.ID || status.Action != "update" || !status.Restarting || status.Progress == nil || *status.Progress != 100 {
 		t.Fatalf("unexpected maintenance status: %#v", status)
 	}
 	rec = adminJSONRequest(t, server, http.MethodPost, "/api/maintenance/restart", token, `{}`)

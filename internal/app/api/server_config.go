@@ -7,11 +7,16 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/norapanel/nora/internal/app/nodecontroller"
 )
 
 const defaultSponsorManifestURL = ""
 
 type Config struct {
+	ControlTransport             nodecontroller.ControlConfig
+	NodeInstallArtifactDir       string
+	NodeProxyKeyFile             string
 	Database                     string
 	CertificateBase              string
 	CertbotBinary                string
@@ -61,13 +66,24 @@ func LoadConfig() (Config, error) {
 		return ""
 	}
 
+	dataDir := firstNonEmpty(lookup("NORA_DATA_DIR"), "/var/lib/nora")
 	cfg := Config{
+		ControlTransport: nodecontroller.ControlConfig{
+			Listen:          lookup("NORA_CONTROL_LISTEN"),
+			Endpoint:        lookup("NORA_CONTROL_ENDPOINT"),
+			CertificateFile: lookup("NORA_CONTROL_TLS_CERT"),
+			KeyFile:         lookup("NORA_CONTROL_TLS_KEY"),
+			TrustFile:       lookup("NORA_CONTROL_TLS_CA"),
+			StateKey:        lookup("NORA_CONTROL_STATE_KEY"),
+		},
+		NodeInstallArtifactDir:       firstNonEmpty(lookup("NORA_NODE_INSTALL_ARTIFACT_DIR"), filepath.Join(dataDir, "node-install")),
+		NodeProxyKeyFile:             firstNonEmpty(lookup("NORA_NODE_PROXY_KEY_FILE"), filepath.Join(dataDir, "node-proxy.key")),
 		Database:                     lookup("SQLALCHEMY_DATABASE_URL", "DATABASE_URL"),
 		CertificateBase:              lookup("NORA_CERT_BASE"),
 		CertbotBinary:                lookup("NORA_CERTBOT_BIN"),
 		ExternalAppsBase:             lookup("NORA_EXTERNAL_APPS_BASE"),
 		SponsorManifestURL:           lookup("NORA_SPONSOR_MANIFEST_URL", "NORA_SPONSOR_MANIFEST_URL"),
-		SponsorCacheDir:              firstNonEmpty(lookup("NORA_SPONSOR_CACHE_DIR", "NORA_SPONSOR_CACHE_DIR"), filepath.Join(firstNonEmpty(lookup("NORA_DATA_DIR", "NORA_DATA_DIR"), "/var/lib/nora"), "sponsor-cache")),
+		SponsorCacheDir:              firstNonEmpty(lookup("NORA_SPONSOR_CACHE_DIR", "NORA_SPONSOR_CACHE_DIR"), filepath.Join(dataDir, "sponsor-cache")),
 		MySQLRootPassword:            lookup("MYSQL_ROOT_PASSWORD"),
 		NodeOperationsPollInterval:   lookup("NORA_NODE_OPERATIONS_POLL_INTERVAL"),
 		NodeUsageCollectionInterval:  lookup("NORA_NODE_USAGE_COLLECTION_INTERVAL"),

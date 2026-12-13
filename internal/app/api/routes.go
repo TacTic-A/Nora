@@ -229,6 +229,7 @@ func (s *Server) registerUserRoutes(r chi.Router) {
 	r.HandleFunc("/users/usage", s.requireAdmin(s.handleUsersUsage))
 	r.HandleFunc("/users/onlines", s.requireAdmin(s.handleOnlineUsers))
 	r.HandleFunc("/users", s.requireAdmin(s.handleUsers))
+	r.HandleFunc("/users/by-id/*", s.requireAdmin(s.handleUserByIDPath))
 	r.HandleFunc("/user/*", s.requireAdmin(s.handleUserPath))
 	r.HandleFunc("/user", s.requireAdmin(s.handleUserRoot))
 }
@@ -256,6 +257,7 @@ func (s *Server) registerSubscriptionRoutes(r chi.Router) {
 }
 
 func (s *Server) registerNodeRoutes(r chi.Router) {
+	registerInstallRoutes(r, s)
 	r.HandleFunc("/haproxy/*", s.requireSudo(s.handleHAProxyPath))
 	r.HandleFunc("/haproxy", s.requireSudo(s.handleHAProxyRoot))
 	r.HandleFunc("/nodes/service/update", s.requireSudo(s.handleNodesServiceUpdate))

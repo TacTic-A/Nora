@@ -10,11 +10,11 @@ import (
 	adminapp "github.com/norapanel/nora/internal/app/admin"
 )
 
-func newLabelsMigratedServer(t *testing.T) (*Server, string) {
+func newMigratedAPIServer(t *testing.T) *Server {
 	t.Helper()
 	testDir := t.TempDir()
 	server, err := New(Config{
-		Database:                    "sqlite:///" + filepath.ToSlash(filepath.Join(testDir, "labels.sqlite3")),
+		Database:                    "sqlite:///" + filepath.ToSlash(filepath.Join(testDir, "panel.sqlite3")),
 		CertificateBase:             filepath.Join(testDir, "certificates"),
 		ExternalAppsBase:            filepath.Join(testDir, "apps"),
 		JWTAccessTokenExpireMinutes: 1440,
@@ -23,6 +23,12 @@ func newLabelsMigratedServer(t *testing.T) (*Server, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = server.db.Close() })
+	return server
+}
+
+func newLabelsMigratedServer(t *testing.T) (*Server, string) {
+	t.Helper()
+	server := newMigratedAPIServer(t)
 	hash, err := adminapp.HashPassword("pass123")
 	if err != nil {
 		t.Fatal(err)
