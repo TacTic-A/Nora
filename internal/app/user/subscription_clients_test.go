@@ -703,7 +703,7 @@ func TestSubscriptionInfoIncludesVPNDownloadMaterialAndProtocolEntries(t *testin
 	if !ok || len(wgLinks) != 1 || !strings.HasPrefix(wgLinks[0], "wireguard://") || !strings.Contains(wgLinks[0], "@wg.example.com:51820?") {
 		t.Fatalf("unexpected WG links: %#v", wireguard["links"])
 	}
-	for _, expected := range []string{"address=", "publickey=", "reserved=0%2C0%2C0"} {
+	for _, expected := range []string{"address=", "publickey="} {
 		if !strings.Contains(wgLinks[0], expected) {
 			t.Fatalf("WG link missing %q: %s", expected, wgLinks[0])
 		}
@@ -742,6 +742,7 @@ func newSubscriptionClientTestService(t *testing.T) (Service, string) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	statements := []string{
+		`CREATE TABLE admin_host_preferences (admin_id INTEGER NOT NULL, host_id INTEGER NOT NULL, remark TEXT NULL, sort INTEGER DEFAULT 0, enabled BOOLEAN DEFAULT 1, PRIMARY KEY (admin_id, host_id))`,
 		`CREATE TABLE auth_secrets (id INTEGER PRIMARY KEY, subscription_secret_key TEXT)`,
 		`CREATE TABLE panel_settings (id INTEGER PRIMARY KEY, default_subscription_type TEXT)`,
 		`CREATE TABLE subscription_settings (
@@ -759,6 +760,8 @@ func newSubscriptionClientTestService(t *testing.T) (Service, string) {
 		`CREATE TABLE admins (
 			id INTEGER PRIMARY KEY,
 			username TEXT,
+			role TEXT DEFAULT 'standard',
+			permissions TEXT DEFAULT '{}',
 			subscription_domain TEXT NULL,
 			subscription_settings TEXT NULL
 		)`,

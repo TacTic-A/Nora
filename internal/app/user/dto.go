@@ -73,25 +73,27 @@ type ConfigLinkMetadata struct {
 }
 
 type ConfigLinkUser struct {
-	RuntimeUsername      string                     `json:"-"`
-	ID                   int64                      `json:"id"`
-	Username             string                     `json:"username"`
-	Status               string                     `json:"status"`
-	UsedTraffic          int64                      `json:"used_traffic"`
-	DataLimit            *int64                     `json:"data_limit,omitempty"`
-	Expire               *int64                     `json:"expire,omitempty"`
-	OnHoldExpireDuration *int64                     `json:"on_hold_expire_duration,omitempty"`
-	ServiceID            *int64                     `json:"service_id,omitempty"`
-	CredentialKey        string                     `json:"credential_key,omitempty"`
-	Flow                 string                     `json:"flow,omitempty"`
-	Proxies              []StoredProxy              `json:"proxies,omitempty"`
-	Inbounds             map[string][]string        `json:"inbounds,omitempty"`
-	ServiceHostOrders    map[int64]int64            `json:"service_host_orders,omitempty"`
-	XrayInboundsByTag    map[string]ResolvedInbound `json:"xray_inbounds_by_tag,omitempty"`
-	XrayInboundOrder     []string                   `json:"xray_inbound_order,omitempty"`
-	Hosts                []Host                     `json:"hosts,omitempty"`
-	ServerIP             string                     `json:"server_ip,omitempty"`
-	WireGuardAddresses   map[string]string          `json:"wireguard_addresses,omitempty"`
+	RuntimeUsername      string                        `json:"-"`
+	ID                   int64                         `json:"id"`
+	Username             string                        `json:"username"`
+	Status               string                        `json:"status"`
+	UsedTraffic          int64                         `json:"used_traffic"`
+	DataLimit            *int64                        `json:"data_limit,omitempty"`
+	Expire               *int64                        `json:"expire,omitempty"`
+	OnHoldExpireDuration *int64                        `json:"on_hold_expire_duration,omitempty"`
+	ServiceID            *int64                        `json:"service_id,omitempty"`
+	CredentialKey        string                        `json:"credential_key,omitempty"`
+	Flow                 string                        `json:"flow,omitempty"`
+	Proxies              []StoredProxy                 `json:"proxies,omitempty"`
+	Inbounds             map[string][]string           `json:"inbounds,omitempty"`
+	ServiceHostOrders    map[int64]int64               `json:"service_host_orders,omitempty"`
+	XrayInboundsByTag    map[string]ResolvedInbound    `json:"xray_inbounds_by_tag,omitempty"`
+	XrayInboundOrder     []string                      `json:"xray_inbound_order,omitempty"`
+	Hosts                []Host                        `json:"hosts,omitempty"`
+	ServerIP             string                        `json:"server_ip,omitempty"`
+	WireGuardAddresses   map[string]string             `json:"wireguard_addresses,omitempty"`
+	AdminID              *int64                        `json:"-"`
+	HostPreferences      map[int64]AdminHostPreference `json:"-"`
 }
 
 type UserListItem struct {
@@ -149,6 +151,7 @@ type UserDetail struct {
 	SubUpdatedAt           *string                   `json:"sub_updated_at"`
 	SubLastUserAgent       *string                   `json:"sub_last_user_agent"`
 	OnlineAt               *string                   `json:"online_at"`
+	OnlineCount            int64                     `json:"online_count"`
 	OnHoldExpireDuration   *int64                    `json:"on_hold_expire_duration"`
 	OnHoldTimeout          *string                   `json:"on_hold_timeout"`
 	IPLimit                int64                     `json:"ip_limit"`
@@ -324,6 +327,8 @@ type SubscriptionSettings struct {
 	SubscriptionProfileTitle       string                         `json:"subscription_profile_title"`
 	SubscriptionSupportURL         string                         `json:"subscription_support_url"`
 	SubscriptionUpdateInterval     string                         `json:"subscription_update_interval"`
+	SubscriptionAnnounce           string                         `json:"subscription_announce"`
+	SubscriptionAnnounceURL        string                         `json:"subscription_announce_url"`
 	SubscriptionPath               string                         `json:"subscription_path"`
 	SubscriptionPorts              []int                          `json:"subscription_ports"`
 	SubscriptionAliases            []string                       `json:"subscription_aliases"`

@@ -2275,28 +2275,21 @@ func TestBundledSubscriptionPageTemplateRendersPanelStyleContext(t *testing.T) {
 		`data-online-at="2026-07-01 10:20:30"`,
 		`data-service-name="Premium Plan"`,
 		`data-profile-title="Netiva"`,
-		`href="https://support.example"`,
-		`id="langMenu"`,
-		`data-lang-choice="zh"`,
-		`id="appDownloadList"`,
-		`data-fallback-platform="android"`,
-		`class="rb-app-icon"`,
-		`https://raw.githubusercontent.com/2dust/v2rayNG/master/V2rayNG/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png`,
-		`appDownloadsTitle: 'Download apps'`,
-		`name: 'v2rayNG'`,
-		`var rawLinks = ['vless://id@example.com:443?security=tls&type=ws#Alpha', 'ss://Y2hhY2hhMjAtaWV0Zi1wb2x5MTMwNTpwYXNz@example.net:8388#Beta'];`,
-		`id="wgProtocolPanel"`,
-		`id="wg-config-wg-edge"`,
-		`href="/sub/token/wg/wg-edge.conf"`,
-		`data-copy-target="wg-config-wg-edge"`,
-		`id="remoteAccessProtocolPanel"`,
-		`ike.example.com:500`,
-		`cisco.example.com:443`,
-		`ike-password`,
-		`cisco-password`,
+		`data-support-url="https://support.example"`,
+		`data-subscription-url="/sub/token"`,
+		`data-usage-url="/sub/token/usage"`,
+		`id="lang-menu"`,
+		`id="apps-list"`,
+		`id="app-modal"`,
+		`id="alerts-modal"`,
+		`id="vpn-tabs"`,
+		`id="vpn-list"`,
+		`"name":"v2rayNG"`,
+		"id=\"aurora-links\">vless://id@example.com:443?security=tls&amp;type=ws#Alpha\n" +
+			"ss://Y2hhY2hhMjAtaWV0Zi1wb2x5MTMwNTpwYXNz@example.net:8388#Beta\n</script>",
 	} {
-		if !strings.Contains(html, expected) {
-			t.Fatalf("expected %q in rendered bundled template:\n%s", expected, html)
+		if !strings.Contains(strings.ReplaceAll(html, "\r\n", "\n"), expected) {
+			t.Errorf("expected %q in rendered bundled template", expected)
 		}
 	}
 }

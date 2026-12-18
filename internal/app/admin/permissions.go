@@ -24,7 +24,7 @@ func RoleDefaultPermissions(role AdminRole) AdminPermissions {
 	}
 	baseAdminManagement := AdminManagementPermissions{}
 	baseSections := SectionPermissionSettings{
-		Hosts: true,
+		Hosts: false,
 	}
 	baseSudo := SudoPermissionSettings{}
 
@@ -110,6 +110,7 @@ func defaultSelfPermissions() map[string]bool {
 		"self_sessions":        true,
 		"self_2fa":             true,
 		"self_placeholders":    false,
+		"self_myhosts":         true,
 	}
 }
 

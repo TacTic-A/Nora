@@ -19,7 +19,7 @@
 
 ## Overview
 
-See [per-node management connections](docs/node-control-transport.md) for node-initiated connections and proxy settings.
+See [per-node management connections](docs/node-control-transport.md) ([فارسی](docs/node-control-transport.fa.md)) for node-initiated connections and proxy settings.
 
 Nora is a comprehensive proxy and VPN management platform built for operating high-capacity, multi-user infrastructure. Powered by Xray-core, it features a compiled Go gateway service and a modern React dashboard. Nora provides full lifecycle control over proxy configurations, user credentials, subscription feeds, and multi-server nodes through a web interface and an automated REST API.
 

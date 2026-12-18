@@ -683,7 +683,7 @@ func (r Repository) prepareInboundPayload(payload map[string]any, enforceTag str
 	if enforceTag != "" && tag != enforceTag {
 		return nil, fmt.Errorf("%w: inbound tag cannot be changed", ErrInvalidInbound)
 	}
-	if r.isReservedInboundTag(tag) {
+	if enforceTag == "" && r.isReservedInboundTag(tag) {
 		return nil, fmt.Errorf("%w: %s", ErrReservedInboundTag, tag)
 	}
 	protocol := strings.TrimSpace(jsonvalue.String(inbound["protocol"]))
@@ -772,7 +772,7 @@ func (r Repository) prepareInboundPayload(payload map[string]any, enforceTag str
 }
 
 func (r Repository) isReservedInboundTag(tag string) bool {
-	return false
+	return strings.EqualFold(strings.TrimSpace(tag), "API_INBOUND")
 }
 
 func (r Repository) isManageableInbound(inbound map[string]any) bool {
@@ -1398,6 +1398,9 @@ func (r Repository) removeHostsForInboundTx(ctx context.Context, tx *sql.Tx, tag
 		if _, err := tx.ExecContext(ctx, `DELETE FROM service_hosts WHERE host_id IN (`+placeholders+`)`, args...); err != nil {
 			return nil, err
 		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM admin_host_preferences WHERE host_id IN (SELECT id FROM hosts WHERE inbound_tag = ?)`, tag); err != nil {
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM hosts WHERE inbound_tag = ?`, tag); err != nil {
 		return nil, err

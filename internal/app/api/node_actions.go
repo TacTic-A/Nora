@@ -29,12 +29,17 @@ func (s *Server) handleNodeRoot(w http.ResponseWriter, r *http.Request) {
 		nodeapp.NodeCreate
 		Transport *nodecontroller.TransportUpdate `json:"transport"`
 	}
+	s.fillCreateDefaults(w, r, "node")
 	if err := decodeOptionalJSON(r, &payload); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	if payload.Transport != nil {
+		s.nodeControlMu.RLock()
+		defer s.nodeControlMu.RUnlock()
+	}
 	mutations := s.withNodeControlSettings(payload.Transport, true)
 	node, err := mutations.CreateNode(ctx, payload.NodeCreate)
 	if err != nil {
@@ -53,8 +58,22 @@ func (s *Server) handleNodeSettings(w http.ResponseWriter, r *http.Request) {
 		writeNodeMutationError(w, err)
 		return
 	}
+	s.nodeControlMu.RLock()
 	settings.ReverseAvailable = s.nodeController.ReverseControlAvailable()
-	writeJSON(w, http.StatusOK, settings)
+	problem := s.nodeControlProblem
+	s.nodeControlMu.RUnlock()
+	if settings.ReverseAvailable {
+		problem = ""
+	} else if problem == "" {
+		problem = controlDisabled
+		if s.nodeController.ControlListenerBound() {
+			problem = controlCertExpired
+		}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		nodeapp.NodeSettings
+		ReverseProblem nodeControlProblem `json:"reverse_problem,omitempty"`
+	}{settings, problem})
 }
 
 func (s *Server) handleNodeCertificateNew(w http.ResponseWriter, r *http.Request) {
@@ -112,6 +131,10 @@ func (s *Server) handleNodeUpdate(w http.ResponseWriter, r *http.Request, nodeID
 				return
 			}
 		}
+	}
+	if payload.Transport != nil {
+		s.nodeControlMu.RLock()
+		defer s.nodeControlMu.RUnlock()
 	}
 	mutations := s.withNodeControlSettings(payload.Transport, false)
 	node, err := mutations.UpdateNode(ctx, nodeID, payload.NodeModify)

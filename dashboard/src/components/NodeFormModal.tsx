@@ -5,9 +5,13 @@ import {
 	type NodeTransportSettings,
 	type NodeTransportUpdate,
 } from "./NodeControlTransport";
+import { Link } from "react-router-dom";
+import { nodeConnectivitySettingsPath } from "utils/settingsTabs";
+import { Alert, AlertDescription } from "components/ui/alert";
 import { NodeInstallCommand } from "./NodeInstallCommand";
 import { useQuery } from "@tanstack/react-query";
 import { fetch as apiFetch, getAPIErrorMessage } from "service/http";
+import { useEffectiveDefaults } from "service/defaults";
 import { TagsSelect } from "components/labels/TagsSelect";
 import { saveLabels, useInvalidateLabels, useLabelItems, useTags } from "service/labels";
 import { AppleEmojiText } from "components/common/AppleEmojiText";
@@ -31,7 +35,7 @@ import { SegmentedControl } from "components/ui/segmented-control";
 import { Switch as UiSwitch } from "components/ui/switch";
 import { SectionCard } from "components/ui/section-card";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Server, Download, Copy, Eye, EyeOff, Globe, KeyRound, Network, ArrowLeftRight } from "lucide-react";
+import { Server, Download, Copy, Eye, EyeOff, Globe, KeyRound, Network, ArrowLeftRight, TriangleAlert } from "lucide-react";
 import {
 	getNodeDefaultValues,
 	type NodeMutationPayload,
@@ -201,6 +205,20 @@ const EditableNodeSchema = z
 		}
 	});
 type NodeFormValues = z.output<typeof EditableNodeSchema>;
+type ReverseProxyValues = NodeFormValues["reverseProxy"];
+
+function reverseProxyChanged(proxy: ReverseProxyValues, saved: ReverseProxyValues) {
+	return (
+		proxy.enabled !== saved.enabled ||
+		(proxy.enabled &&
+			(proxy.type !== saved.type ||
+				proxy.host.trim() !== saved.host ||
+				proxy.port !== saved.port ||
+				proxy.username !== saved.username ||
+				proxy.clearPassword ||
+				!!proxy.password))
+	);
+}
 
 interface NodeFormModalProps {
 	open: boolean;
@@ -215,6 +233,7 @@ interface NodeFormModalProps {
 	) => void;
 	loading: boolean;
 	isAddMode?: boolean;
+	canConfigureConnectivity?: boolean;
 	onSubmitSuccess?: (node: NodeType) => void;
 }
 
@@ -225,6 +244,7 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 	mutate,
 	loading: isLoading,
 	isAddMode = false,
+	canConfigureConnectivity = false,
 	onSubmitSuccess,
 }) => {
 	const { t } = useTranslation();
@@ -256,21 +276,21 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 	const certificateId = useId();
 	const nodeId = node?.id ?? undefined;
 	const transport = useNodeControlTransport(nodeId, isOpen && !isAddMode);
-	const nodeSettings = useQuery({
-		queryKey: ["node-creation-settings"],
-		queryFn: () => apiFetch<{ reverse_available: boolean }>("/node/settings"),
-		enabled: isOpen && isAddMode,
-	});
 	const [initialTransport, setInitialTransport] =
 		useState<NodeTransportSettings>();
-	const reverseAvailable = isAddMode
-		? nodeSettings.data?.reverse_available
-		: transport.data?.reverse_available;
 	const ready = isAddMode || !!initialTransport;
+
+	const { data: effectiveDefaults } = useEffectiveDefaults(isOpen && isAddMode);
+	const nodeDefaults = isAddMode ? effectiveDefaults?.nodes : undefined;
 
 	const getDefaults = useCallback(
 		(settings?: NodeTransportSettings): NodeFormValues => {
-			const defaults = { ...getNodeDefaultValues(), ...node };
+			const suggested: Partial<NodeType> = {};
+			if (nodeDefaults?.port) suggested.port = nodeDefaults.port;
+			if (nodeDefaults?.usage_coefficient) suggested.usage_coefficient = nodeDefaults.usage_coefficient;
+			if (nodeDefaults?.data_limit_gb) suggested.data_limit = Math.round(nodeDefaults.data_limit_gb * BYTES_IN_GB);
+			if (nodeDefaults?.note) suggested.note = nodeDefaults.note;
+			const defaults = { ...getNodeDefaultValues(), ...suggested, ...node };
 			return {
 				direction: settings?.direction ?? "master_to_node",
 				name: defaults.name,
@@ -300,13 +320,17 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 				reverseCertificate: "",
 			};
 		},
-		[node, formatDataLimitForInput],
+		[node, formatDataLimitForInput, nodeDefaults],
 	);
 
 	const form = useForm<NodeFormValues>({
 		resolver: zodResolver(EditableNodeSchema) as Resolver<NodeFormValues>,
 		defaultValues: getDefaults(),
 	});
+	const savedReverseProxy = useMemo(
+		() => getDefaults(initialTransport).reverseProxy,
+		[getDefaults, initialTransport],
+	);
 
 	const buildMutationPayload = (data: NodeFormValues): NodeMutationPayload => {
 		const direct = data.direction === "master_to_node";
@@ -317,17 +341,8 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 			generation: initialTransport?.generation ?? 0,
 		};
 		const reverse = data.reverseProxy;
-		const savedProxy = getDefaults(initialTransport).reverseProxy;
 		const reverseChanged =
-			!direct &&
-			(reverse.enabled !== savedProxy.enabled ||
-				(reverse.enabled &&
-					(reverse.type !== savedProxy.type ||
-						reverse.host.trim() !== savedProxy.host ||
-						reverse.port !== savedProxy.port ||
-						reverse.username !== savedProxy.username ||
-						reverse.clearPassword ||
-						!!reverse.password)));
+			!direct && reverseProxyChanged(reverse, savedReverseProxy);
 		if (!direct && (isAddMode || reverseChanged)) {
 			update.reverse_proxy = reverse.enabled
 				? {
@@ -392,6 +407,25 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 		useClipboard(nodeCertificateValue);
 	const direction = form.watch("direction");
 	const direct = direction === "master_to_node";
+	const nodeSettings = useQuery({
+		queryKey: ["node-creation-settings"],
+		queryFn: () => apiFetch<{ reverse_available: boolean; reverse_problem?: string }>("/node/settings"),
+		enabled: isOpen && !direct,
+		refetchInterval: (query) => isOpen && !direct && query.state.data?.reverse_available === false ? 5000 : false,
+	});
+	const reverseAvailable = nodeSettings.data?.reverse_available;
+	const waitingForListener = !direct && reverseAvailable !== true;
+	const [reverseProxy, reverseCertificate] = form.watch([
+		"reverseProxy",
+		"reverseCertificate",
+	]);
+	const blockedTransportUpdate =
+		waitingForListener &&
+		(isAddMode ||
+			initialTransport?.direction !== "node_to_master" ||
+			reverseProxyChanged(reverseProxy, savedReverseProxy) ||
+			!!reverseCertificate.trim());
+
 	const proxyPath = direct ? "directProxy" : "reverseProxy";
 	const proxyEnabled = form.watch(`${proxyPath}.enabled`);
 	const clearProxyPassword = form.watch(`${proxyPath}.clearPassword`);
@@ -417,11 +451,13 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 	const handleSubmit = form.handleSubmit(
 		(data) => {
 			if (submitStatus !== "idle" || isLoading || !ready) return;
+			const payload = buildMutationPayload(data);
+			if (payload.transport?.direction === "node_to_master" && reverseAvailable !== true) return;
 			clearSubmitTimers();
 			setSubmitStatus("loading");
-			const payload = buildMutationPayload(data);
 			mutate(payload, {
 				onError: () => {
+					if (payload.transport?.direction === "node_to_master") void nodeSettings.refetch();
 					showSubmitError();
 				},
 				onSuccess: async (createdOrUpdatedNode) => {
@@ -541,18 +577,29 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 												<option value="master_to_node">
 													{t("nodes.controlMasterToNode")}
 												</option>
-												<option
-													value="node_to_master"
-													disabled={reverseAvailable === false && direct}
-												>
+												<option value="node_to_master">
 													{t("nodes.controlNodeToMaster")}
 												</option>
 											</select>
 										</FormField>
-										{reverseAvailable === false && (
-											<p className="text-xs text-[#8b949e]">
-												{t("nodes.controlUnavailable")}
-											</p>
+										{waitingForListener && (
+											nodeSettings.isPending ? (
+												<output className="block text-xs text-[#8b949e]">
+													{t("nodeConnectivity.checking")}
+												</output>
+											) : (
+												<Alert variant="destructive">
+													<TriangleAlert className="size-4" aria-hidden="true" />
+													<AlertDescription className="text-foreground!">
+														<p>{nodeSettings.isError ? t("nodeConnectivity.loadError") : t("nodeConnectivity.unavailable")}</p>
+														{canConfigureConnectivity ? (
+															<Link to={nodeConnectivitySettingsPath} target="_blank" rel="noopener noreferrer" className="font-medium text-primary underline underline-offset-4">
+																{t("nodeConnectivity.openSettings")}
+															</Link>
+														) : <p>{t("nodeConnectivity.contactAdmin")}</p>}
+													</AlertDescription>
+												</Alert>
+											)
 										)}
 										{transport.data && (
 											<NodeTransportStatus nodeId={nodeId} settings={transport.data} />
@@ -843,13 +890,14 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 								status={submitStatus}
 								idleContent={isAddMode ? t("nodes.addNode") : t("nodes.editNode")}
 								successLabel={t("userDialog.submitSuccess")}
-								disabled={isLoading || !ready}
+							disabled={isLoading || !ready || blockedTransportUpdate}
 								type="submit"
 							/>
 						</div>
 					</DialogFooter>
 				</form>
 			</DialogContent>
+
 		</Dialog>
 	);
 };

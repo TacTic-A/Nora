@@ -142,6 +142,8 @@ export function computeBreadcrumbItems(
 			panel: t("settings.panel.tabTitle"),
 			telegram: t("settings.telegram"),
 			subscriptions: t("settings.subscriptions.tabTitle"),
+			nodes: t("settings.nodes.tabTitle"),
+			defaults: t("defaults.tabTitle", "Defaults"),
 		};
 		const activeSettingsTab = settingsTabs[hashKey] || settingsTabs.panel;
 		items = [
@@ -155,6 +157,12 @@ export function computeBreadcrumbItems(
 			{ label: t("dashboard"), path: "/" },
 			{ label: t("sidebar.groups.system", "System") },
 			{ label: t("placeholders.menu"), path: "/placeholders" },
+		];
+	} else if (pathname === "/myhosts") {
+		items = [
+			{ label: t("dashboard"), path: "/" },
+			{ label: t("sidebar.groups.system", "System") },
+			{ label: t("myhosts.menu"), path: "/myhosts" },
 		];
 	} else if (pathname === "/phpmyadmin") {
 		items = [
