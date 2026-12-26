@@ -126,12 +126,14 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# Fetch IP address from ipinfo.io API
-NODE_IP=$(curl -s -4 ifconfig.io)
+curl_retry() {
+    curl --retry 4 --retry-delay 3 --retry-connrefused --connect-timeout 20 "$@"
+}
 
-# If the IPv4 retrieval is empty, attempt to retrieve the IPv6 address
+NODE_IP=$(curl -s -4 --connect-timeout 5 --max-time 8 ifconfig.io 2>/dev/null || true)
+
 if [ -z "$NODE_IP" ]; then
-    NODE_IP=$(curl -s -6 ifconfig.io)
+    NODE_IP=$(curl -s -6 --connect-timeout 5 --max-time 8 ifconfig.io 2>/dev/null || true)
 fi
 
 if [ "$APP_NAME_FROM_ARG" -eq 0 ]; then
@@ -161,7 +163,7 @@ NORA_NODE_BINARY_DEV_BRANCH="${NORA_NODE_BINARY_DEV_BRANCH:-dev}"
 NORA_NODE_BINARY_DEV_RELEASE_TAG="${NORA_NODE_BINARY_DEV_RELEASE_TAG:-dev-binaries}"
 NORA_NODE_BINARY_WORKFLOW_NAME="${NORA_NODE_BINARY_WORKFLOW_NAME:-binary-build}"
 NORA_NODE_BINARY_ARTIFACT_PREFIX="${NORA_NODE_BINARY_ARTIFACT_PREFIX:-nora-node-binaries}"
-DEFAULT_XRAY_CORE_VERSION="${DEFAULT_XRAY_CORE_VERSION:-v26.5.9}"
+DEFAULT_XRAY_CORE_VERSION="${DEFAULT_XRAY_CORE_VERSION:-v26.11.9}"
 
 # Default node channel values
 BRANCH="master"
@@ -965,7 +967,7 @@ get_node_binary_release_asset_metadata() {
         attempts=5
     fi
     for attempt in $(seq 1 "$attempts"); do
-        release_payload=$(curl -fsSL "$release_api" 2>/dev/null) || release_payload=""
+        release_payload=$(curl_retry -fsSL "$release_api" 2>/dev/null) || release_payload=""
         if [ "$node_version" = "latest" ]; then
             release_payload=$(echo "$release_payload" | jq -c '[.[]? | select(.draft == false and .prerelease == false and (.assets | length) > 0)][0] // empty' 2>/dev/null) || release_payload=""
         fi
@@ -1023,7 +1025,7 @@ get_node_binary_dev_artifact_metadata() {
 
     release_asset_name="nora-node-dev-linux-${binary_arch}"
     release_api="https://api.github.com/repos/${NORA_NODE_RELEASE_REPO}/releases/tags/${NORA_NODE_BINARY_DEV_RELEASE_TAG}"
-    if release_payload=$(curl -fsSL "$release_api" 2>/dev/null); then
+    if release_payload=$(curl_retry -fsSL "$release_api" 2>/dev/null); then
         release_asset_url=$(echo "$release_payload" | jq -r --arg name "$release_asset_name" '
             .assets[]?
             | select(.name == $name)
@@ -1047,7 +1049,7 @@ get_node_binary_dev_artifact_metadata() {
     esac
     workflow_path=".github/workflows/${nightly_workflow}"
     workflow_runs_api="https://api.github.com/repos/${NORA_NODE_RELEASE_REPO}/actions/runs?per_page=50"
-    workflow_runs_payload=$(curl -fsSL "$workflow_runs_api") || {
+    workflow_runs_payload=$(curl_retry -fsSL "$workflow_runs_api") || {
         colorized_echo red "Unable to read Nora-node binary workflow metadata: $workflow_runs_api" >&2
         exit 1
     }
@@ -1073,7 +1075,7 @@ get_node_binary_dev_artifact_metadata() {
         run_id=$(echo "$run_json" | jq -r '.id // empty')
         head_sha=$(echo "$run_json" | jq -r '.head_sha // empty')
         artifacts_api="https://api.github.com/repos/${NORA_NODE_RELEASE_REPO}/actions/runs/${run_id}/artifacts"
-        if ! artifacts_payload=$(curl -fsSL "$artifacts_api"); then
+        if ! artifacts_payload=$(curl_retry -fsSL "$artifacts_api"); then
             colorized_echo yellow "Unable to read Nora-node binary artifacts for workflow run ${run_id}; checking an older successful run." >&2
             continue
         fi
@@ -1156,7 +1158,7 @@ EOF
 install_latest_xray_for_binary_node() {
     mkdir -p "$APP_DIR/scripts" "$DATA_DIR/xray-core"
     colorized_echo blue "Installing Xray core ${XRAY_CORE_VERSION:-$DEFAULT_XRAY_CORE_VERSION} for binary node"
-    curl -fsSL "$NORA_SCRIPT_BASE_URL/install_latest_xray.sh" -o "$APP_DIR/scripts/install_latest_xray.sh"
+    curl_retry -fsSL "$NORA_SCRIPT_BASE_URL/install_latest_xray.sh" -o "$APP_DIR/scripts/install_latest_xray.sh"
     sed -i 's/\r$//' "$APP_DIR/scripts/install_latest_xray.sh"
     chmod +x "$APP_DIR/scripts/install_latest_xray.sh"
     NORA_DATA_DIR="$DATA_DIR" XRAY_INSTALL_DIR="$DATA_DIR/xray-core" XRAY_ASSETS_DIR="$DATA_DIR/xray-core" XRAY_CORE_VERSION="${XRAY_CORE_VERSION:-$DEFAULT_XRAY_CORE_VERSION}" bash "$APP_DIR/scripts/install_latest_xray.sh"
@@ -1309,16 +1311,16 @@ install_binary_nora_node() {
         IFS='|' read -r resolved_version artifact_url < <(get_node_binary_dev_artifact_metadata "$binary_arch")
         if [[ "$artifact_url" == *.zip ]]; then
             package_path="$tmp_dir/nora-node-binaries.zip"
-            ui_spinner_run "Downloading Nora-node dev binary artifact" curl -fL "$artifact_url" -o "$package_path"
+            ui_spinner_run "Downloading Nora-node dev binary artifact" curl_retry -fL "$artifact_url" -o "$package_path"
             ui_spinner_run "Extracting Nora-node dev artifact" unzip -j -o "$package_path" -d "$tmp_dir"
             normalize_node_dev_artifact "$tmp_dir" "$binary_arch"
         else
-            ui_spinner_run "Downloading Nora-node dev binary" curl -fL "$artifact_url" -o "$tmp_dir/nora-node"
+            ui_spinner_run "Downloading Nora-node dev binary" curl_retry -fL "$artifact_url" -o "$tmp_dir/nora-node"
             chmod +x "$tmp_dir/nora-node"
         fi
     else
         IFS='|' read -r resolved_version node_asset_url < <(get_node_binary_release_asset_metadata "$node_version" "$binary_arch")
-        ui_spinner_run "Downloading Nora-node binary" curl -fL "$node_asset_url" -o "$tmp_dir/nora-node"
+        ui_spinner_run "Downloading Nora-node binary" curl_retry -fL "$node_asset_url" -o "$tmp_dir/nora-node"
     fi
 
     if [ ! -f "$tmp_dir/nora-node" ]; then
@@ -1347,7 +1349,7 @@ install_binary_nora_node() {
 install_nora_node_script() {
     TARGET_PATH="/usr/local/bin/$APP_NAME"
     TEMP_SCRIPT=$(mktemp)
-    if ! ui_spinner_run "Downloading $APP_NAME command script" curl -fsSL "$SCRIPT_URL" -o "$TEMP_SCRIPT"; then
+    if ! ui_spinner_run "Downloading $APP_NAME command script" curl_retry -fsSL "$SCRIPT_URL" -o "$TEMP_SCRIPT"; then
         colorized_echo red "Failed to download script from $SCRIPT_URL"
         rm -f "$TEMP_SCRIPT"
         exit 1

@@ -127,6 +127,7 @@ export const NodeServiceUpdateDialog = ({
 					</Field>
 					<BuildVersionSelect
 						catalog={catalog}
+						channel={channel === "current" ? currentChannel : channel}
 						value={version}
 						onChange={(nextVersion) => {
 							setVersion(nextVersion);

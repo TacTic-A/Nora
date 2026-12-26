@@ -800,6 +800,7 @@ export const CoreSettingsPage: FC = () => {
 	);
 	const [outboundAutoRefresh, setOutboundAutoRefresh] = useState(0);
 	const [selectedOutboundIds, setSelectedOutboundIds] = useState<string[]>([]);
+	const [selectedRuleIds, setSelectedRuleIds] = useState<string[]>([]);
 	const [outboundTestType, setOutboundTestType] =
 		useState<OutboundTestType>("latency");
 	const [testingAllOutbounds, setTestingAllOutbounds] = useState(false);
@@ -1023,6 +1024,7 @@ export const CoreSettingsPage: FC = () => {
 		(rules: RoutingRule[]) => {
 			form.setValue("config.routing.rules", rules, { shouldDirty: true });
 			syncRoutingRuleDisplay(rules);
+			setSelectedRuleIds([]);
 			setJsonKey((prev) => prev + 1);
 		},
 		[form, syncRoutingRuleDisplay],
@@ -1797,6 +1799,11 @@ export const CoreSettingsPage: FC = () => {
 		const currentRules = getRoutingRules();
 		currentRules.splice(index, 1);
 		commitRoutingRules(currentRules);
+	};
+
+	const deleteSelectedRules = (ids: string[]) => {
+		const indexes = new Set(ids.map(Number));
+		commitRoutingRules(getRoutingRules().filter((_, index) => !indexes.has(index)));
 	};
 
 	const replaceRule = (oldIndex: number, newIndex: number) => {
@@ -3738,6 +3745,16 @@ export const CoreSettingsPage: FC = () => {
 		},
 	];
 
+	const routingRuleBulkActions: DataTableBulkAction<RoutingRuleDisplayRow>[] = [
+		{
+			id: "delete",
+			label: t("delete"),
+			icon: <DeleteIconStyled />,
+			isDanger: true,
+			onClick: (_rows, rowIds) => deleteSelectedRules(rowIds),
+		},
+	];
+
 	const outboundBulkActions: DataTableBulkAction<OutboundDisplayRow>[] = [
 		{
 			id: "reset-target",
@@ -4646,6 +4663,10 @@ export const CoreSettingsPage: FC = () => {
 								data={filteredRoutingRules}
 								columns={routingRuleColumns}
 								getRowId={(row) => String(row.originalIndex)}
+								enableSelection
+								selectedRowIds={selectedRuleIds}
+								onSelectionChange={(ids) => setSelectedRuleIds(ids)}
+								bulkActions={routingRuleBulkActions}
 								rowActions={routingRuleActions}
 
 								actionsColumnWidth="52px"

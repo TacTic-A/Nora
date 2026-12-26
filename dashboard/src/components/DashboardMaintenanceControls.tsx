@@ -513,6 +513,11 @@ export const DashboardMaintenanceControls: FC<DashboardMaintenanceControlsProps>
 			{hostActionsAvailable && (
 				<BuildVersionSelect
 					catalog={builds.data}
+					channel={
+						selectedChannel === "current"
+							? panel?.channel ?? channel
+							: selectedChannel
+					}
 					value={selectedVersion}
 					onChange={selectBuildVersion}
 				/>

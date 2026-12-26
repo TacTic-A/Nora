@@ -52,6 +52,16 @@ func IsAuxiliaryInboundProtocol(protocol string) bool {
 	return ok
 }
 
+// A GRE inbound uses IP protocol number 47 in the port field. The other
+// profiles below use the inbound or a fixed port in the client configuration.
+func SupportsHostPort(protocol string) bool {
+	switch normalizeProxyProtocol(protocol) {
+	case OVProtocol, L2TPProtocol, PPTPProtocol, IKEv2Protocol, GREProtocol:
+		return false
+	}
+	return true
+}
+
 func InboundSupportsHosts(protocol string) bool {
 	switch normalizeProxyProtocol(protocol) {
 	case "mtproto", "web":
@@ -969,6 +979,18 @@ func applyVirtualTunnelResolvedSettings(resolved ResolvedInbound, inbound map[st
 	}
 }
 
+var virtualTunnelTagPrefixes = []string{
+	"__nora_ov_tunnel__",
+	"__nora_wg_tunnel__",
+	"__nora_l2tp_tunnel__",
+	"__nora_pptp_tunnel__",
+	"__nora_ikev2_tunnel__",
+	"__nora_anyconnect_tunnel__",
+	"__nora_sstp_tunnel__",
+	"__nora_awg_tunnel__",
+	"__nora_gre_tunnel__",
+}
+
 func RuntimeTunnelTag(tag string) string {
 	return RuntimeTunnelTagForProtocol(OVProtocol, tag)
 }
@@ -976,27 +998,43 @@ func RuntimeTunnelTag(tag string) string {
 func RuntimeTunnelTagForProtocol(protocol string, tag string) string {
 	tag = strings.TrimSpace(tag)
 	prefix := "__nora_ov_tunnel"
-	if normalizeProxyProtocol(protocol) == WGProtocol {
+	switch normalizeProxyProtocol(protocol) {
+	case WGProtocol:
 		prefix = "__nora_wg_tunnel"
-	} else if normalizeProxyProtocol(protocol) == L2TPProtocol {
+	case L2TPProtocol:
 		prefix = "__nora_l2tp_tunnel"
-	} else if normalizeProxyProtocol(protocol) == PPTPProtocol {
+	case PPTPProtocol:
 		prefix = "__nora_pptp_tunnel"
-	} else if normalizeProxyProtocol(protocol) == IKEv2Protocol {
+	case IKEv2Protocol:
 		prefix = "__nora_ikev2_tunnel"
-	} else if normalizeProxyProtocol(protocol) == AnyConnectProtocol {
+	case AnyConnectProtocol:
 		prefix = "__nora_anyconnect_tunnel"
-	} else if normalizeProxyProtocol(protocol) == SSTPProtocol {
+	case SSTPProtocol:
 		prefix = "__nora_sstp_tunnel"
-	} else if normalizeProxyProtocol(protocol) == AWGProtocol {
+	case AWGProtocol:
 		prefix = "__nora_awg_tunnel"
-	} else if normalizeProxyProtocol(protocol) == GREProtocol {
+	case GREProtocol:
 		prefix = "__nora_gre_tunnel"
 	}
 	if tag == "" {
 		return prefix
 	}
 	return prefix + "__" + tag
+}
+
+// CanonicalInboundTag maps an internal Xray runtime tunnel inbound tag
+// (for example "__nora_awg_tunnel__MyAWG") back to the panel inbound tag.
+// Regular inbound tags are returned trimmed and unchanged.
+func CanonicalInboundTag(tag string) string {
+	tag = strings.TrimSpace(tag)
+	for _, prefix := range virtualTunnelTagPrefixes {
+		if rest, ok := strings.CutPrefix(tag, prefix); ok {
+			if rest = strings.TrimSpace(rest); rest != "" {
+				return rest
+			}
+		}
+	}
+	return tag
 }
 
 func TranslateVirtualTunnelInboundsForRuntime(raw map[string]any) map[string]any {

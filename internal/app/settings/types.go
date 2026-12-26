@@ -73,6 +73,7 @@ type SubscriptionSettings struct {
 	ClientRoutingRules             []ClientRoutingRule `json:"client_routing_rules"`
 	SubscriptionPlaceholderEnabled bool                `json:"subscription_placeholder_enabled"`
 	SubscriptionPlaceholderRemark  string              `json:"subscription_placeholder_remark"`
+	XrayJSONFormat                 string              `json:"xray_json_format"`
 }
 
 type SubscriptionSettingsUpdate struct {
@@ -101,6 +102,7 @@ type SubscriptionSettingsUpdate struct {
 	ClientRoutingRules             *[]ClientRoutingRule `json:"client_routing_rules,omitempty"`
 	SubscriptionPlaceholderEnabled *bool                `json:"subscription_placeholder_enabled,omitempty"`
 	SubscriptionPlaceholderRemark  *string              `json:"subscription_placeholder_remark,omitempty"`
+	XrayJSONFormat                 *string              `json:"xray_json_format,omitempty"`
 }
 
 type AdminSubscriptionSettings struct {

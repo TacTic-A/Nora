@@ -16,10 +16,10 @@ for SCRIPT in "$ROOT/nora-node.sh" "$ROOT/nora-node-binary.sh"; do
 
     if [[ "$SCRIPT" == *nora-node-binary.sh ]]; then
         eval "$(sed -n '/^select_xray_core_version() {$/,/^}$/p' "$SCRIPT")"
-        DEFAULT_XRAY_CORE_VERSION=v26.5.9
+        DEFAULT_XRAY_CORE_VERSION=v26.11.9
         XRAY_CORE_VERSION=""
         select_xray_core_version
-        [ "$XRAY_CORE_VERSION" = "v26.5.9" ]
+        [ "$XRAY_CORE_VERSION" = "v26.11.9" ]
     fi
 
     eval "$(sed -n '/^read_node_certificate_bundle() {$/,/^}$/p' "$SCRIPT")"

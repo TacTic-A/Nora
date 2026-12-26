@@ -89,6 +89,26 @@ func TestParseValidConfigResolvesInbounds(t *testing.T) {
 	}
 }
 
+func TestRawRequestHostMigrationPreservesInheritedList(t *testing.T) {
+	for _, network := range []string{"tcp", "raw"} {
+		for _, raw := range []any{"one.test", []any{"one.test", "two.test"}, []string{"one.test", "two.test"}} {
+			headers := map[string]any{"Host": raw}
+			stream := map[string]any{
+				"network": network,
+				NetworkSettingsKey(network): map[string]any{
+					"header": map[string]any{"request": map[string]any{"headers": headers}},
+				},
+			}
+			want := stringList(raw)
+			migrateStreamSettings(stream, false)
+			migrateStreamSettings(stream, false)
+			if !isList(headers["Host"]) || !reflect.DeepEqual(stringList(headers["Host"]), want) {
+				t.Fatalf("%s: inherited Host changed from %#v to %#v", network, raw, headers["Host"])
+			}
+		}
+	}
+}
+
 func TestParseMigratesWebSocketHostAndNormalizesLog(t *testing.T) {
 	cfg, err := Parse(testConfig(), Options{})
 	if err != nil {
@@ -1587,6 +1607,39 @@ func TestTranslateVirtualInboundsToRuntimeTunnel(t *testing.T) {
 				t.Fatalf("unexpected translated rule: %#v", rule)
 			}
 		})
+	}
+}
+
+func TestCanonicalInboundTagRoundTripsAllVirtualTunnelProtocols(t *testing.T) {
+	protocols := []string{
+		OVProtocol, WGProtocol, L2TPProtocol, PPTPProtocol,
+		IKEv2Protocol, AnyConnectProtocol, SSTPProtocol, AWGProtocol, GREProtocol,
+	}
+	for _, protocol := range protocols {
+		for _, tag := range []string{
+			protocol + "-edge",
+			"AmneziaWG (Nord US T)",
+			"tag__with__double_underscores",
+		} {
+			runtimeTag := RuntimeTunnelTagForProtocol(protocol, tag)
+			if got := CanonicalInboundTag(runtimeTag); got != tag {
+				t.Fatalf("CanonicalInboundTag(%q) = %q, want %q", runtimeTag, got, tag)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{in: "  __nora_awg_tunnel__MyAWG  ", want: "MyAWG"},
+		{in: "vless-reality", want: "vless-reality"},
+		{in: "  vless-reality  ", want: "vless-reality"},
+		{in: "__nora_awg_tunnel__", want: "__nora_awg_tunnel__"},
+		{in: "", want: ""},
+	} {
+		if got := CanonicalInboundTag(tc.in); got != tc.want {
+			t.Fatalf("CanonicalInboundTag(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }
 

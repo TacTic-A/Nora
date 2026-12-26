@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/norapanel/nora/internal/app/labels"
+	userapp "github.com/norapanel/nora/internal/app/user"
 	"github.com/norapanel/nora/internal/app/xrayconfig"
 )
 
@@ -27,7 +28,7 @@ func (s *Server) handleInboundsRoot(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		grouped, err := s.configRepo.GroupedInbounds(r.Context())
+		grouped, err := s.configRepo.GroupedInboundsWithMasks(r.Context(), userapp.SanitizeInboundFinalMask)
 		if err != nil {
 			writeInboundError(w, err)
 			return
@@ -159,6 +160,9 @@ func parseInboundTagPath(path string) (string, bool) {
 }
 
 func writeInboundError(w http.ResponseWriter, err error) {
+	if writeCompositeConflict(w, err) {
+		return
+	}
 	detail := err.Error()
 	lowered := strings.ToLower(detail)
 	var syntaxErr *json.SyntaxError

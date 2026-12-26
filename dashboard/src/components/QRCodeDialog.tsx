@@ -10,10 +10,13 @@ import { cn } from "lib/cn";
 import { getSwipeTargetIndex } from "utils/carousel";
 import { copyTextToClipboard } from "utils/clipboard";
 import { getConfigLabelFromLink } from "utils/configLabel";
+import { wireguardLinkToConfig } from "utils/wireguardQr";
 import { useDashboard } from "../contexts/DashboardContext";
 
 type QRCopyPanelProps = {
 	value: string;
+	/** What the QR encodes when it differs from the copied value. */
+	qrValue?: string;
 	size: number;
 	/** Accessible name for the QR, which copies on click. */
 	label: string;
@@ -25,7 +28,7 @@ type QRCopyPanelProps = {
  * A QR code that copies its value on click, with the value and an explicit copy button
  * under it. The copy state lives here, so callers remount it (via `key`) to reset it.
  */
-const QRCopyPanel = ({ value, size, label, onSwipe }: QRCopyPanelProps) => {
+const QRCopyPanel = ({ value, qrValue, size, label, onSwipe }: QRCopyPanelProps) => {
 	const { t } = useTranslation();
 	const [copied, setCopied] = useState(false);
 	const qrRef = useRef<HTMLButtonElement>(null);
@@ -84,7 +87,7 @@ const QRCopyPanel = ({ value, size, label, onSwipe }: QRCopyPanelProps) => {
 				}}
 				className="rounded-2xl border border-white/10 bg-white p-3.5 shadow-xl transition-transform hover:scale-[1.02] focus-visible:outline-none focus-visible:ring-[2px] focus-visible:ring-cyan-400"
 			>
-				<QRCodeCanvas value={value} size={size} level="M" includeMargin={false} />
+				<QRCodeCanvas value={qrValue ?? value} size={size} level="M" includeMargin={false} />
 			</button>
 			<div className="flex w-full min-w-0 items-center gap-2 rounded-lg border border-white/10 bg-[#0d1117] px-3 py-2">
 				<p dir="ltr" title={value} className="min-w-0 flex-1 truncate font-mono text-xs text-[#8b949e]">
@@ -175,6 +178,7 @@ export const QRCodeDialog: FC = () => {
 			<QRCopyPanel
 				key={activeIndex}
 				value={activeConfig.link}
+				qrValue={wireguardLinkToConfig(activeConfig.link, qrCodeUsername) ?? undefined}
 				size={qrSize}
 				label={t("a11y.copyConfig")}
 				onSwipe={
