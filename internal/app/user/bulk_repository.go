@@ -845,17 +845,21 @@ func (r Repository) ensureBulkCreatedTrafficLimitsTx(ctx context.Context, tx *sq
 		if inc.amount <= 0 || inc.adminID <= 0 {
 			continue
 		}
+		var role string
 		var mode string
 		var dataLimit sql.NullInt64
 		var createdTraffic int64
 		var useService int64
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(traffic_limit_mode, 'used_traffic'), data_limit, COALESCE(created_traffic, 0), COALESCE(use_service_traffic_limits, 0) FROM admins WHERE id = ?`, inc.adminID).Scan(&mode, &dataLimit, &createdTraffic, &useService); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(role, ''), COALESCE(traffic_limit_mode, 'used_traffic'), data_limit, COALESCE(created_traffic, 0), COALESCE(use_service_traffic_limits, 0) FROM admins WHERE id = ?`, inc.adminID).Scan(&role, &mode, &dataLimit, &createdTraffic, &useService); err != nil {
 			return err
+		}
+		if role == string(adminapp.RoleFullAccess) {
+			continue
 		}
 		if useService != 0 && inc.serviceID != nil {
 			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(traffic_limit_mode, 'used_traffic'), data_limit, COALESCE(created_traffic, 0) FROM service_admins WHERE admin_id = ? AND service_id = ?`, inc.adminID, *inc.serviceID).Scan(&mode, &dataLimit, &createdTraffic); err != nil {
 				if err == sql.ErrNoRows {
-					continue
+					return clientError(403, "Service is not assigned to admin.")
 				}
 				return err
 			}
@@ -872,18 +876,26 @@ func (r Repository) recordBulkCreatedTrafficTx(ctx context.Context, tx *sql.Tx, 
 		if inc.amount == 0 || inc.adminID <= 0 {
 			continue
 		}
+		var role string
 		var useService int64
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(use_service_traffic_limits, 0) FROM admins WHERE id = ?`, inc.adminID).Scan(&useService); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(role, ''), COALESCE(use_service_traffic_limits, 0) FROM admins WHERE id = ?`, inc.adminID).Scan(&role, &useService); err != nil {
 			return err
 		}
+		if role == string(adminapp.RoleFullAccess) {
+			continue
+		}
+		var res sql.Result
+		var err error
 		if useService != 0 && inc.serviceID != nil {
-			if _, err := tx.ExecContext(ctx, `UPDATE service_admins SET created_traffic = COALESCE(created_traffic, 0) + ?, updated_at = ? WHERE admin_id = ? AND service_id = ?`, inc.amount, dbTime(now), inc.adminID, *inc.serviceID); err != nil {
-				return err
-			}
+			res, err = tx.ExecContext(ctx, `UPDATE service_admins SET created_traffic = COALESCE(created_traffic, 0) + ?, updated_at = ? WHERE admin_id = ? AND service_id = ?`, inc.amount, dbTime(now), inc.adminID, *inc.serviceID)
 		} else {
-			if _, err := tx.ExecContext(ctx, `UPDATE admins SET created_traffic = COALESCE(created_traffic, 0) + ? WHERE id = ?`, inc.amount, inc.adminID); err != nil {
-				return err
-			}
+			res, err = tx.ExecContext(ctx, `UPDATE admins SET created_traffic = COALESCE(created_traffic, 0) + ? WHERE id = ?`, inc.amount, inc.adminID)
+		}
+		if err != nil {
+			return err
+		}
+		if rowsAffected(res) == 0 {
+			continue
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO admin_created_traffic_logs (admin_id, service_id, amount, action, created_at) VALUES (?, ?, ?, ?, ?)`, inc.adminID, nullableInt64Ptr(inc.serviceID), inc.amount, action, dbTime(now)); err != nil {
 			return err

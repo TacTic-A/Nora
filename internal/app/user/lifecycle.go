@@ -3,7 +3,10 @@ package user
 import (
 	"context"
 	"database/sql"
+	stderrors "errors"
 	"time"
+
+	adminapp "github.com/norapanel/nora/internal/app/admin"
 )
 
 const defaultLifecycleBatchSize = 500
@@ -54,6 +57,8 @@ type lifecycleUserRow struct {
 	UsedTraffic          int64
 	DataLimit            *int64
 	Expire               *int64
+	AdminID              *int64
+	ServiceID            *int64
 	OnlineAt             *time.Time
 	OnHoldExpireDuration *int64
 	OnHoldTimeout        *time.Time
@@ -128,11 +133,17 @@ func (r Repository) reviewUserLifecycle(ctx context.Context, opts LifecycleOptio
 			return result, err
 		}
 		if plan != nil && nextPlanMatches(plan, row, limited, expired) {
-			if err := r.applyNextPlanTx(ctx, tx, row, plan, now); err != nil {
+			allowed, err := r.chargeNextPlanCreatedTrafficTx(ctx, tx, row.AdminID, row.ServiceID, plan.DataLimit, now)
+			if err != nil {
 				return result, err
 			}
-			result.AppliedNextPlan++
-			continue
+			if allowed {
+				if err := r.applyNextPlanTx(ctx, tx, row, plan, now); err != nil {
+					return result, err
+				}
+				result.AppliedNextPlan++
+				continue
+			}
 		}
 
 		targetStatus := UserStatusExpired
@@ -322,6 +333,8 @@ func (r Repository) lifecycleActiveRowsTx(ctx context.Context, tx *sql.Tx, now t
 		        COALESCE(used_traffic, 0),
 		        data_limit,
 		        expire,
+		        admin_id,
+		        service_id,
 		        (SELECT up.online_at FROM user_presence up WHERE up.user_id = users.id),
 		        on_hold_expire_duration,
 		        on_hold_timeout,
@@ -355,6 +368,8 @@ func (r Repository) lifecycleInactiveRowsTx(ctx context.Context, tx *sql.Tx, now
 		        COALESCE(used_traffic, 0),
 		        data_limit,
 		        expire,
+		        admin_id,
+		        service_id,
 		        (SELECT up.online_at FROM user_presence up WHERE up.user_id = users.id),
 		        on_hold_expire_duration,
 		        on_hold_timeout,
@@ -397,6 +412,8 @@ func (r Repository) lifecycleOnHoldRowsTx(ctx context.Context, tx *sql.Tx, limit
 		        COALESCE(used_traffic, 0),
 		        data_limit,
 		        expire,
+		        admin_id,
+		        service_id,
 		        (SELECT up.online_at FROM user_presence up WHERE up.user_id = users.id),
 		        on_hold_expire_duration,
 		        on_hold_timeout,
@@ -421,7 +438,7 @@ func scanLifecycleRows(rows *sql.Rows) ([]lifecycleUserRow, error) {
 	result := []lifecycleUserRow{}
 	for rows.Next() {
 		var row lifecycleUserRow
-		var dataLimit, expire, holdDuration sql.NullInt64
+		var dataLimit, expire, adminID, serviceID, holdDuration sql.NullInt64
 		var onlineAt, holdTimeout, editAt, createdAt, lastStatus any
 		if err := rows.Scan(
 			&row.ID,
@@ -429,6 +446,8 @@ func scanLifecycleRows(rows *sql.Rows) ([]lifecycleUserRow, error) {
 			&row.UsedTraffic,
 			&dataLimit,
 			&expire,
+			&adminID,
+			&serviceID,
 			&onlineAt,
 			&holdDuration,
 			&holdTimeout,
@@ -440,6 +459,8 @@ func scanLifecycleRows(rows *sql.Rows) ([]lifecycleUserRow, error) {
 		}
 		row.DataLimit = int64Ptr(dataLimit)
 		row.Expire = int64Ptr(expire)
+		row.AdminID = int64Ptr(adminID)
+		row.ServiceID = int64Ptr(serviceID)
 		row.OnHoldExpireDuration = int64Ptr(holdDuration)
 		row.OnlineAt = optionalDBTime(onlineAt)
 		row.OnHoldTimeout = optionalDBTime(holdTimeout)
@@ -689,28 +710,111 @@ func resetStrategyDue(strategy UserDataLimitResetStrategy, lastReset time.Time, 
 	return now.Sub(lastReset) >= time.Duration(days)*24*time.Hour
 }
 
+func (r Repository) chargeNextPlanCreatedTrafficTx(ctx context.Context, tx *sql.Tx, adminID *int64, serviceID *int64, amount int64, now time.Time) (bool, error) {
+	if adminID == nil || *adminID <= 0 || amount <= 0 {
+		return true, nil
+	}
+	var role string
+	var mode string
+	var dataLimit sql.NullInt64
+	var createdTraffic int64
+	var useService int64
+	err := tx.QueryRowContext(
+		ctx,
+		`SELECT COALESCE(role, ''), COALESCE(traffic_limit_mode, 'used_traffic'), data_limit, COALESCE(created_traffic, 0), COALESCE(use_service_traffic_limits, 0) FROM admins WHERE id = ?`,
+		*adminID,
+	).Scan(&role, &mode, &dataLimit, &createdTraffic, &useService)
+	if stderrors.Is(err, sql.ErrNoRows) || role == adminRoleFullAccess() {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if useService != 0 && serviceID != nil {
+		err = tx.QueryRowContext(
+			ctx,
+			`SELECT COALESCE(traffic_limit_mode, 'used_traffic'), data_limit, COALESCE(created_traffic, 0) FROM service_admins WHERE admin_id = ? AND service_id = ?`,
+			*adminID,
+			*serviceID,
+		).Scan(&mode, &dataLimit, &createdTraffic)
+		if stderrors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	if mode == string(adminapp.TrafficLimitCreatedTraffic) && dataLimit.Valid && dataLimit.Int64 > 0 && createdTraffic+amount > dataLimit.Int64 {
+		return false, nil
+	}
+	var res sql.Result
+	if useService != 0 && serviceID != nil {
+		res, err = tx.ExecContext(
+			ctx,
+			`UPDATE service_admins SET created_traffic = COALESCE(created_traffic, 0) + ?, updated_at = ? WHERE admin_id = ? AND service_id = ?`,
+			amount,
+			dbTime(now),
+			*adminID,
+			*serviceID,
+		)
+	} else {
+		res, err = tx.ExecContext(
+			ctx,
+			`UPDATE admins SET created_traffic = COALESCE(created_traffic, 0) + ? WHERE id = ?`,
+			amount,
+			*adminID,
+		)
+	}
+	if err != nil {
+		return false, err
+	}
+	if rowsAffected(res) == 0 {
+		return false, nil
+	}
+	if _, err := tx.ExecContext(
+		ctx,
+		`INSERT INTO admin_created_traffic_logs (admin_id, service_id, amount, action, created_at) VALUES (?, ?, ?, ?, ?)`,
+		*adminID,
+		nullableInt64Ptr(serviceID),
+		amount,
+		"next_plan_activate",
+		dbTime(now),
+	); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (r Repository) recordPeriodicResetCreatedTrafficTx(ctx context.Context, tx *sql.Tx, user resetCandidateRow, amount int64, now time.Time) error {
 	if user.AdminID == nil || amount == 0 || user.AdminRole == string(adminRoleFullAccess()) {
 		return nil
 	}
 	if user.UseServiceCap && user.ServiceID != nil {
-		if _, err := tx.ExecContext(
+		res, err := tx.ExecContext(
 			ctx,
 			`UPDATE service_admins SET created_traffic = COALESCE(created_traffic, 0) + ?, updated_at = ? WHERE admin_id = ? AND service_id = ?`,
 			amount,
 			dbTime(now),
 			*user.AdminID,
 			*user.ServiceID,
-		); err != nil {
+		)
+		if err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO admin_created_traffic_logs (admin_id, service_id, amount, action, created_at) VALUES (?, ?, ?, ?, ?)`, *user.AdminID, *user.ServiceID, amount, "user_reset_usage", dbTime(now))
+		if rowsAffected(res) == 0 {
+			return nil
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO admin_created_traffic_logs (admin_id, service_id, amount, action, created_at) VALUES (?, ?, ?, ?, ?)`, *user.AdminID, *user.ServiceID, amount, "user_reset_usage", dbTime(now))
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE admins SET created_traffic = COALESCE(created_traffic, 0) + ? WHERE id = ?`, amount, *user.AdminID); err != nil {
+	res, err := tx.ExecContext(ctx, `UPDATE admins SET created_traffic = COALESCE(created_traffic, 0) + ? WHERE id = ?`, amount, *user.AdminID)
+	if err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO admin_created_traffic_logs (admin_id, service_id, amount, action, created_at) VALUES (?, NULL, ?, ?, ?)`, *user.AdminID, amount, "user_reset_usage", dbTime(now))
+	if rowsAffected(res) == 0 {
+		return nil
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO admin_created_traffic_logs (admin_id, service_id, amount, action, created_at) VALUES (?, NULL, ?, ?, ?)`, *user.AdminID, amount, "user_reset_usage", dbTime(now))
 	return err
 }
 

@@ -975,20 +975,132 @@ func (r Repository) enqueueNodeOperationTx(ctx context.Context, tx *sql.Tx, oper
 	return err
 }
 
+func (r Repository) loadOwnerAdminTx(ctx context.Context, tx *sql.Tx, actor adminapp.Admin, ownerID *int64) (adminapp.Admin, bool, error) {
+	if ownerID == nil || *ownerID <= 0 {
+		return adminapp.Admin{}, false, nil
+	}
+	if *ownerID == actor.ID {
+		return actor, true, nil
+	}
+	var owner adminapp.Admin
+	var roleText, modeText string
+	var dataLimit, deleteLimit sql.NullInt64
+	var useServiceLimits, deleteEnabled int64
+	err := tx.QueryRowContext(ctx, `
+SELECT
+	id,
+	COALESCE(role, 'standard'),
+	COALESCE(users_usage, 0),
+	COALESCE(created_traffic, 0),
+	data_limit,
+	COALESCE(traffic_limit_mode, 'used_traffic'),
+	COALESCE(use_service_traffic_limits, 0),
+	COALESCE(delete_user_usage_limit_enabled, 0),
+	delete_user_usage_limit
+FROM admins
+WHERE id = ?
+LIMIT 1`, *ownerID).Scan(
+		&owner.ID,
+		&roleText,
+		&owner.UsersUsage,
+		&owner.CreatedTraffic,
+		&dataLimit,
+		&modeText,
+		&useServiceLimits,
+		&deleteEnabled,
+		&deleteLimit,
+	)
+	if stderrors.Is(err, sql.ErrNoRows) {
+		return adminapp.Admin{}, false, nil
+	}
+	if err != nil {
+		return adminapp.Admin{}, false, err
+	}
+	owner.Role = adminapp.AdminRole(roleText)
+	owner.TrafficLimitMode = adminapp.AdminTrafficLimitMode(modeText)
+	owner.DataLimit = int64Ptr(dataLimit)
+	owner.UseServiceTrafficLimits = useServiceLimits != 0
+	owner.DeleteUserUsageLimitEnabled = deleteEnabled != 0
+	owner.DeleteUserUsageLimit = int64Ptr(deleteLimit)
+	if owner.UseServiceTrafficLimits {
+		rows, err := tx.QueryContext(ctx, `
+SELECT
+	service_id,
+	COALESCE(traffic_limit_mode, 'used_traffic'),
+	data_limit,
+	COALESCE(created_traffic, 0),
+	COALESCE(used_traffic, 0),
+	COALESCE(delete_user_usage_limit_enabled, 0),
+	delete_user_usage_limit
+FROM service_admins
+WHERE admin_id = ?
+ORDER BY service_id`, owner.ID)
+		if err != nil {
+			return adminapp.Admin{}, false, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var limit adminapp.AdminServiceLimit
+			var svcMode string
+			var svcDataLimit, svcDeleteLimit sql.NullInt64
+			var svcDeleteEnabled int64
+			if err := rows.Scan(
+				&limit.ServiceID,
+				&svcMode,
+				&svcDataLimit,
+				&limit.CreatedTraffic,
+				&limit.UsedTraffic,
+				&svcDeleteEnabled,
+				&svcDeleteLimit,
+			); err != nil {
+				return adminapp.Admin{}, false, err
+			}
+			limit.TrafficLimitMode = adminapp.AdminTrafficLimitMode(svcMode)
+			limit.DataLimit = int64Ptr(svcDataLimit)
+			limit.DeleteUserUsageLimitEnabled = svcDeleteEnabled != 0
+			limit.DeleteUserUsageLimit = int64Ptr(svcDeleteLimit)
+			owner.ServiceLimits = append(owner.ServiceLimits, limit)
+		}
+		if err := rows.Err(); err != nil {
+			return adminapp.Admin{}, false, err
+		}
+	}
+	return owner, true, nil
+}
+
 func (r Repository) recordCreatedTrafficTx(ctx context.Context, tx *sql.Tx, admin adminapp.Admin, serviceID *int64, delta int64, action string, now time.Time) error {
 	if delta == 0 || admin.ID <= 0 || admin.Role == adminapp.RoleFullAccess {
 		return nil
 	}
+	var res sql.Result
+	var err error
 	if admin.UseServiceTrafficLimits && serviceID != nil {
-		if _, err := tx.ExecContext(ctx, `UPDATE service_admins SET created_traffic = COALESCE(created_traffic, 0) + ?, updated_at = ? WHERE admin_id = ? AND service_id = ?`, delta, dbTime(now), admin.ID, *serviceID); err != nil {
-			return err
-		}
+		res, err = tx.ExecContext(ctx, `
+UPDATE service_admins
+SET created_traffic = CASE
+	WHEN COALESCE(created_traffic, 0) + ? < 0 THEN 0
+	ELSE COALESCE(created_traffic, 0) + ?
+END,
+	updated_at = ?
+WHERE admin_id = ? AND service_id = ?`, delta, delta, dbTime(now), admin.ID, *serviceID)
+	} else if !admin.UseServiceTrafficLimits {
+		res, err = tx.ExecContext(ctx, `
+UPDATE admins
+SET created_traffic = CASE
+	WHEN COALESCE(created_traffic, 0) + ? < 0 THEN 0
+	ELSE COALESCE(created_traffic, 0) + ?
+END
+WHERE id = ?`, delta, delta, admin.ID)
 	} else {
-		if _, err := tx.ExecContext(ctx, `UPDATE admins SET created_traffic = COALESCE(created_traffic, 0) + ? WHERE id = ?`, delta, admin.ID); err != nil {
-			return err
-		}
+		return nil
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO admin_created_traffic_logs (admin_id, service_id, amount, action, created_at) VALUES (?, ?, ?, ?, ?)`, admin.ID, nullableInt64Ptr(serviceID), delta, action, dbTime(now))
+	if err != nil {
+		return err
+	}
+	if rowsAffected(res) == 0 {
+		return nil
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO admin_created_traffic_logs (admin_id, service_id, amount, action, created_at) VALUES (?, ?, ?, ?, ?)`, admin.ID, nullableInt64Ptr(serviceID), delta, action, dbTime(now))
 	return err
 }
 
@@ -1028,8 +1140,10 @@ func (r Repository) recordDeletedUserUsageCreditTx(ctx context.Context, tx *sql.
 	}
 
 	amount := user.UsedTraffic
+	var res sql.Result
+	var err error
 	if admin.UseServiceTrafficLimits && user.ServiceID != nil {
-		if _, err := tx.ExecContext(ctx, `
+		res, err = tx.ExecContext(ctx, `
 UPDATE service_admins
 SET deleted_users_usage = COALESCE(deleted_users_usage, 0) + ?,
 	created_traffic = CASE
@@ -1044,11 +1158,9 @@ WHERE admin_id = ? AND service_id = ?`,
 			dbTime(now),
 			admin.ID,
 			*user.ServiceID,
-		); err != nil {
-			return err
-		}
+		)
 	} else if !admin.UseServiceTrafficLimits {
-		if _, err := tx.ExecContext(ctx, `
+		res, err = tx.ExecContext(ctx, `
 UPDATE admins
 SET deleted_users_usage = COALESCE(deleted_users_usage, 0) + ?,
 	created_traffic = CASE
@@ -1060,14 +1172,18 @@ WHERE id = ?`,
 			amount,
 			amount,
 			admin.ID,
-		); err != nil {
-			return err
-		}
+		)
 	} else {
 		return nil
 	}
+	if err != nil {
+		return err
+	}
+	if rowsAffected(res) == 0 {
+		return nil
+	}
 
-	_, err := tx.ExecContext(ctx, `INSERT INTO admin_created_traffic_logs (admin_id, service_id, amount, action, created_at) VALUES (?, ?, ?, ?, ?)`, admin.ID, nullableInt64Ptr(user.ServiceID), -amount, "user_delete_credit", dbTime(now))
+	_, err = tx.ExecContext(ctx, `INSERT INTO admin_created_traffic_logs (admin_id, service_id, amount, action, created_at) VALUES (?, ?, ?, ?, ?)`, admin.ID, nullableInt64Ptr(user.ServiceID), -amount, "user_delete_credit", dbTime(now))
 	return err
 }
 

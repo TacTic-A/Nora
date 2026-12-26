@@ -278,20 +278,36 @@ func (r Repository) updateUserMutation(ctx context.Context, admin adminapp.Admin
 			return MutationResult{}, permissionHTTPError(err)
 		}
 	}
-	if rawFieldPresent(rawFields, "data_limit") || serviceFieldPresent {
+	owner, hasOwner, err := r.loadOwnerAdminTx(ctx, tx, admin, existing.AdminID)
+	if err != nil {
+		return MutationResult{}, err
+	}
+	if hasOwner && (rawFieldPresent(rawFields, "data_limit") || serviceFieldPresent) {
 		if !sameInt64Ptr(existing.ServiceID, targetServiceID) {
-			if admin.UseServiceTrafficLimits {
-				if _, err := ValidateCreatedTrafficDataLimitChange(admin, nil, newDataLimit, existing.UsedTraffic, targetServiceID); err != nil {
-					return MutationResult{}, permissionHTTPError(err)
+			if owner.UseServiceTrafficLimits {
+				if owner.ID == admin.ID {
+					if _, err := ValidateCreatedTrafficDataLimitChange(owner, nil, newDataLimit, existing.UsedTraffic, targetServiceID); err != nil {
+						return MutationResult{}, permissionHTTPError(err)
+					}
+				} else if scope, ok := adminTrafficScope(owner, targetServiceID); ok && trafficScopeCreatedLimitWouldExceed(scope, int64PtrValue(newDataLimit)) {
+					return MutationResult{}, permissionHTTPError(PermissionError{Detail: CreatedTrafficLimitExceededMessage})
 				}
 			} else if rawFieldPresent(rawFields, "data_limit") {
-				if _, err := ValidateCreatedTrafficDataLimitChange(admin, existing.DataLimit, newDataLimit, existing.UsedTraffic, targetServiceID); err != nil {
-					return MutationResult{}, permissionHTTPError(err)
+				if owner.ID == admin.ID {
+					if _, err := ValidateCreatedTrafficDataLimitChange(owner, existing.DataLimit, newDataLimit, existing.UsedTraffic, targetServiceID); err != nil {
+						return MutationResult{}, permissionHTTPError(err)
+					}
+				} else if scope, ok := adminTrafficScope(owner, targetServiceID); ok && trafficScopeCreatedLimitWouldExceed(scope, int64PtrValue(newDataLimit)-int64PtrValue(existing.DataLimit)) {
+					return MutationResult{}, permissionHTTPError(PermissionError{Detail: CreatedTrafficLimitExceededMessage})
 				}
 			}
 		} else if rawFieldPresent(rawFields, "data_limit") {
-			if _, err := ValidateCreatedTrafficDataLimitChange(admin, existing.DataLimit, newDataLimit, existing.UsedTraffic, targetServiceID); err != nil {
-				return MutationResult{}, permissionHTTPError(err)
+			if owner.ID == admin.ID {
+				if _, err := ValidateCreatedTrafficDataLimitChange(owner, existing.DataLimit, newDataLimit, existing.UsedTraffic, targetServiceID); err != nil {
+					return MutationResult{}, permissionHTTPError(err)
+				}
+			} else if scope, ok := adminTrafficScope(owner, targetServiceID); ok && trafficScopeCreatedLimitWouldExceed(scope, int64PtrValue(newDataLimit)-int64PtrValue(existing.DataLimit)) {
+				return MutationResult{}, permissionHTTPError(PermissionError{Detail: CreatedTrafficLimitExceededMessage})
 			}
 		}
 	}
@@ -380,17 +396,17 @@ UPDATE users SET credential_key = ?, subscription_revision = subscription_revisi
 		}
 	}
 
-	if rawFieldPresent(rawFields, "data_limit") || serviceFieldPresent {
+	if hasOwner && (rawFieldPresent(rawFields, "data_limit") || serviceFieldPresent) {
 		oldService := existing.ServiceID
-		if !sameInt64Ptr(oldService, targetServiceID) {
-			if err := r.recordCreatedTrafficTx(ctx, tx, admin, oldService, -int64PtrValue(existing.DataLimit), "user_service_change_out", time.Now().UTC()); err != nil {
+		if owner.UseServiceTrafficLimits && !sameInt64Ptr(oldService, targetServiceID) {
+			if err := r.recordCreatedTrafficTx(ctx, tx, owner, oldService, -int64PtrValue(existing.DataLimit), "user_service_change_out", time.Now().UTC()); err != nil {
 				return MutationResult{}, err
 			}
-			if err := r.recordCreatedTrafficTx(ctx, tx, admin, targetServiceID, int64PtrValue(newDataLimit), "user_service_change_in", time.Now().UTC()); err != nil {
+			if err := r.recordCreatedTrafficTx(ctx, tx, owner, targetServiceID, int64PtrValue(newDataLimit), "user_service_change_in", time.Now().UTC()); err != nil {
 				return MutationResult{}, err
 			}
 		} else {
-			if err := r.recordCreatedTrafficTx(ctx, tx, admin, targetServiceID, int64PtrValue(newDataLimit)-int64PtrValue(existing.DataLimit), "user_limit_update", time.Now().UTC()); err != nil {
+			if err := r.recordCreatedTrafficTx(ctx, tx, owner, targetServiceID, int64PtrValue(newDataLimit)-int64PtrValue(existing.DataLimit), "user_limit_update", time.Now().UTC()); err != nil {
 				return MutationResult{}, err
 			}
 		}
@@ -463,8 +479,14 @@ func (r Repository) deleteUserMutation(ctx context.Context, admin adminapp.Admin
 	if err := EnsureUserDeleteAllowed(admin, snapshot); err != nil {
 		return MutationResult{}, permissionHTTPError(err)
 	}
-	if err := r.recordDeletedUserUsageCreditTx(ctx, tx, admin, snapshot, time.Now().UTC()); err != nil {
+	owner, hasOwner, err := r.loadOwnerAdminTx(ctx, tx, admin, existing.AdminID)
+	if err != nil {
 		return MutationResult{}, err
+	}
+	if hasOwner {
+		if err := r.recordDeletedUserUsageCreditTx(ctx, tx, owner, snapshot, time.Now().UTC()); err != nil {
+			return MutationResult{}, err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE users SET status = ?, last_status_change = ? WHERE id = ?`, string(UserStatusDeleted), dbTime(time.Now().UTC()), existing.ID); err != nil {
 		return MutationResult{}, err
@@ -619,13 +641,22 @@ func (r Repository) activeNextMutation(ctx context.Context, admin adminapp.Admin
 	}
 	now := time.Now().UTC()
 	if plan.DataLimit > 0 {
-		if scope, ok := adminTrafficScope(admin, existing.ServiceID); ok && trafficScopeUsesCreatedTraffic(scope) {
-			if trafficScopeCreatedLimitWouldExceed(scope, plan.DataLimit) {
-				return MutationResult{}, permissionHTTPError(PermissionError{Detail: CreatedTrafficLimitExceededMessage})
-			}
-		}
-		if err := r.recordCreatedTrafficTx(ctx, tx, admin, existing.ServiceID, plan.DataLimit, "next_plan_activate", now); err != nil {
+		owner, hasOwner, err := r.loadOwnerAdminTx(ctx, tx, admin, existing.AdminID)
+		if err != nil {
 			return MutationResult{}, err
+		}
+		if hasOwner {
+			if owner.UseServiceTrafficLimits && owner.Role != adminapp.RoleFullAccess && existing.ServiceID != nil && AdminServiceLimit(owner, existing.ServiceID) == nil {
+				return MutationResult{}, clientError(403, "Service is not assigned to admin.")
+			}
+			if scope, ok := adminTrafficScope(owner, existing.ServiceID); ok && trafficScopeUsesCreatedTraffic(scope) {
+				if trafficScopeCreatedLimitWouldExceed(scope, plan.DataLimit) {
+					return MutationResult{}, permissionHTTPError(PermissionError{Detail: CreatedTrafficLimitExceededMessage})
+				}
+			}
+			if err := r.recordCreatedTrafficTx(ctx, tx, owner, existing.ServiceID, plan.DataLimit, "next_plan_activate", now); err != nil {
+				return MutationResult{}, err
+			}
 		}
 	}
 	newLimit := plan.DataLimit
