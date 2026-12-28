@@ -57,16 +57,16 @@ curl -sL https://raw.githubusercontent.com/TacTic-A/Nora/master/scripts/nora/nor
 
 Pass `--database` directly to skip the database selection menu:
 
-#### MySQL (Recommended for production)
-
-```bash
-curl -sL https://raw.githubusercontent.com/TacTic-A/Nora/master/scripts/nora/nora-binary.sh | sudo bash -s -- install --database mysql
-```
-
-#### MariaDB
+#### MariaDB (Recommended for production)
 
 ```bash
 curl -sL https://raw.githubusercontent.com/TacTic-A/Nora/master/scripts/nora/nora-binary.sh | sudo bash -s -- install --database mariadb
+```
+
+#### MySQL
+
+```bash
+curl -sL https://raw.githubusercontent.com/TacTic-A/Nora/master/scripts/nora/nora-binary.sh | sudo bash -s -- install --database mysql
 ```
 
 #### SQLite (Lightweight / single-file)
@@ -89,8 +89,8 @@ curl -sL https://raw.githubusercontent.com/TacTic-A/Nora/dev/scripts/nora/nora-b
 
 | Engine | Best For | Default Location / Connection |
 | --- | --- | --- |
-| **MySQL** | Production & high concurrency | Local MySQL service (with optional phpMyAdmin prompt) |
-| **MariaDB** | Production open-source alternative | Local MariaDB service with generated credentials |
+| **MariaDB** | Production & high concurrency (Recommended) | Local MariaDB service with generated credentials |
+| **MySQL** | Alternative relational deployment | Local MySQL service (with optional phpMyAdmin prompt) |
 | **SQLite** | Small setups & low-resource servers | `/var/lib/nora/db.sqlite3` |
 
 ### Manual Configuration via `.env`
