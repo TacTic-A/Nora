@@ -1,3 +1,4 @@
+import { VlessRoutesEditor } from "./VlessRoutesEditor";
 import { TagChips } from "components/labels/TagChips";
 import { TagFilterButton } from "components/labels/TagFilterButton";
 import {
@@ -11,6 +12,7 @@ import { Field, FieldLabel } from "components/ui/field";
 import { Popover, PopoverContent, PopoverTrigger } from "components/ui/popover";
 import { Badge } from "components/ui/badge";
 import { Input } from "components/ui/input";
+import { NativeSelect } from "components/ui/native-select";
 import { Button } from "components/ui/button";
 import { Spinner } from "components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "components/ui/tooltip";
@@ -37,7 +39,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "components/ui/tabs";
 import { ChevronDown, Network, RefreshCw, CircleCheck, Info, Pencil, Plus, Trash2, CircleX } from "lucide-react";
 
 import { cn } from "lib/cn";
-import { proxyFingerprint, proxyHostSecurity } from "constants/Proxies";
+import { proxyFingerprint, proxyHostSecurity, shadowsocksMethods } from "constants/Proxies";
 import { fetchInbounds, useDashboard } from "contexts/DashboardContext";
 import { useHosts } from "contexts/HostsContext";
 import { type NodeType, useNodesQuery } from "contexts/NodesContext";
@@ -85,7 +87,7 @@ import {
 	withoutHostTLS,
 } from "utils/hostEditorData";
 import { effectiveHostSecurity, getHostFormFields, hostSecurityChoice, normalizeHostNetwork, supportsHostDNS, supportsHostPort } from "utils/hostFormFields";
-import { hostEncryptionValid } from "utils/hostEncryption";
+import { hostEncryptionValid, normalizeHostEncryption } from "utils/hostEncryption";
 import {
 	hostClientSettingsError,
 	hostClientValidationError,
@@ -388,7 +390,7 @@ const validateHostState = (
 	) {
 		errors.push("hostsPage.error.realitySNI");
 	}
-	if (!hostEncryptionValid(data.host_encryption)) {
+	if (inbound?.protocol === "vmess" && !hostEncryptionValid(data.host_encryption)) {
 		errors.push("Encryption must be a single value without spaces, &, # or ?.");
 	}
 	const clientSettingsError = hostClientValidationError(data.client_settings, inbound, data.mux_enable);
@@ -629,17 +631,27 @@ const HostForm: FC<HostFormProps> = ({
 	const reality = effectiveSecurity === "reality";
 	const staleOverrides = legacyOverrideFields(data, selectedInbound);
 	const fixedSecurity = reality || ["hysteria", "masque"].includes(inboundProtocol);
-	const visionNeedsTLS = isVision(selectedInbound) && !selectedInbound?.encrypted;
-	const lockedEncryption = ["vless", "shadowsocks"].includes(inboundProtocol);
+	const validSettings = !hostClientSettingsError(data.client_settings);
+	const clientSettings = validSettings ? parseHostClientSettings(data.client_settings) : {};
+	const encryption = typeof clientSettings.clientEncryption === "string" ? clientSettings.clientEncryption : "";
+	const changeEncryption = (value: string) => {
+		const next = setClientOption(clientSettings, "clientEncryption", value || undefined);
+		onChange("client_settings", JSON.stringify(next, null, 2));
+	};
+	const visionNeedsTLS = isVision(selectedInbound) && !selectedInbound?.encrypted && !normalizeHostEncryption(encryption);
+	const ssMethod = selectedInbound?.shadowsocksMethod;
+	const ss2022 = ssMethod?.startsWith("2022-");
+	const methods = shadowsocksMethods.filter((method) =>
+		ss2022 ? method === ssMethod : !method.startsWith("2022-"),
+	);
+	const showsEncryption = ["vless", "shadowsocks"].includes(inboundProtocol);
 	const hasAdvancedSettings =
-		usesTLS || capabilities.supported || capabilities.mux || showsRequestHost || lockedEncryption;
+		usesTLS || capabilities.supported || capabilities.mux || showsRequestHost || showsEncryption;
 	const transport = normalizeHostNetwork(selectedInbound?.network);
 	const requestHostLabel = transport === "grpc" ? t("inbounds.grpc.authority") : t("hostsDialog.host");
 	const requestPathPlaceholder = selectedInbound?.path || "/";
 	const sniNames = Array.isArray(selectedInbound?.sni) ? selectedInbound.sni : [];
 	const rawPathKey = "tcpSettings.header.request.path";
-	const validSettings = !hostClientSettingsError(data.client_settings);
-	const clientSettings = validSettings ? parseHostClientSettings(data.client_settings) : {};
 	const rawPaths = readClientOption(clientSettings, rawPathKey);
 	const requestPaths = Array.isArray(rawPaths)
 		? rawPaths.filter((path): path is string => typeof path === "string")
@@ -729,6 +741,18 @@ const HostForm: FC<HostFormProps> = ({
 							) : null}
 						</div>
 					</FormField>
+					{inboundProtocol === "vless" && validSettings && (
+						<VlessRoutesEditor
+							key={inboundTag}
+							inboundTag={inboundTag}
+							value={clientSettings.vlessRoutes}
+							remark={data.remark || data.address}
+							ports={String(data.port || selectedInbound?.port || "")}
+							onChange={(routes) => onChange("client_settings", JSON.stringify(
+								setClientOption(clientSettings, "vlessRoutes", routes.length ? routes : undefined), null, 2,
+							))}
+						/>
+					)}
 					<FormField label={t("tags.title")} className="md:col-span-2">
 						<TagsSelect
 							value={data.tags ?? []}
@@ -1009,25 +1033,34 @@ const HostForm: FC<HostFormProps> = ({
 						</FormField>
 					) : null}
 
-					{lockedEncryption && (
+					{showsEncryption && (
 						<FormField
 							label={t("hostsDialog.hostEncryption")}
-							description={t("hostsDialog.hostEncryptionHint")}
+							description={t(ss2022 ? "hostsDialog.hostEncryption2022" : "hostsDialog.hostEncryptionHint")}
 						>
-							<UiInput
-								dir="ltr"
-								readOnly
-								value={selectedInbound?.encryption || t("hostsDialog.clientInherit")}
-							/>
-							{data.host_encryption && (
-								<Button
-									type="button"
-									variant="outline"
-									size="sm"
-									onClick={() => onChange("host_encryption", "")}
+							{inboundProtocol === "shadowsocks" ? (
+								<NativeSelect
+									dir="ltr"
+									aria-label={t("hostsDialog.hostEncryption")}
+									value={encryption}
+									disabled={!validSettings}
+									onChange={(event) => changeEncryption(event.target.value)}
 								>
-									{t("hostsDialog.clearLegacyEncryption")}
-								</Button>
+									<option value="">{t("hostsDialog.clientInherit")}{ssMethod && ` (${ssMethod})`}</option>
+									{encryption && !methods.includes(encryption) && <option disabled>{encryption}</option>}
+									{methods.map((method) => <option key={method} value={method}>{method}</option>)}
+								</NativeSelect>
+							) : (
+								<UiInput
+									dir="ltr"
+									aria-label={t("hostsDialog.hostEncryption")}
+									autoComplete="off"
+									spellCheck={false}
+									placeholder={selectedInbound?.encryption || t("hostsDialog.clientInherit")}
+									value={encryption}
+									disabled={!validSettings}
+									onChange={(event) => changeEncryption(event.target.value)}
+								/>
 							)}
 						</FormField>
 					)}
@@ -1331,9 +1364,8 @@ const CreateHostModal: FC<CreateHostModalProps> = ({
 	const [formState, setFormState] = useState<CreateHostValues>(() =>
 		emptyCreateHostValues(inboundOptions[0]?.value ?? ""),
 	);
-	const [jsonText, setJsonText] = useState("");
+	const [jsonDraft, setJsonDraft] = useState<string | null>(null);
 	const [jsonError, setJsonError] = useState<string | null>(null);
-	const updatingFromJsonRef = useRef(false);
 	const selectedInbound = useMemo(
 		() =>
 			inboundOptions.find((option) => option.value === formState.inboundTag),
@@ -1352,7 +1384,7 @@ const CreateHostModal: FC<CreateHostModalProps> = ({
 
 	useEffect(() => {
 		if (isOpen) {
-			updatingFromJsonRef.current = false;
+			setJsonDraft(null);
 			const values = emptyCreateHostValues(inboundOptions[0]?.value ?? "", hostDefaults);
 			setFormState({ ...switchHostInbound(values, inboundOptions[0]), inboundTag: values.inboundTag });
 			setJsonError(null);
@@ -1360,36 +1392,27 @@ const CreateHostModal: FC<CreateHostModalProps> = ({
 		}
 	}, [inboundOptions, isOpen, hostDefaults]);
 
-	const jsonPayload = useMemo(
-		() => ({
-			inboundTag: formState.inboundTag,
-			...formatHostForApi(formState, selectedInbound),
-		}),
-		[formState, selectedInbound],
-	);
+	// Derive the preview from the form without scheduling another state update
+	// on every keystroke. Preserve raw JSON while the user is editing it.
+	const jsonText = jsonDraft ?? JSON.stringify({
+		inboundTag: formState.inboundTag,
+		...formatHostForApi(formState, selectedInbound),
+	}, null, 2);
 
-	useEffect(() => {
-		if (!isOpen) {
-			return;
-		}
-		if (updatingFromJsonRef.current) {
-			updatingFromJsonRef.current = false;
-			return;
-		}
-		const formatted = JSON.stringify(jsonPayload, null, 2);
-		setJsonText((current) => (current === formatted ? current : formatted));
+	const changeForm = (patch: Partial<CreateHostValues>) => {
+		setJsonDraft(null);
 		setJsonError(null);
-	}, [isOpen, jsonPayload]);
+		setFormState((current) => ({ ...current, ...patch }));
+	};
 
 	const handleJsonEditorChange = useCallback(
 		(value: string) => {
-			setJsonText(value);
+			setJsonDraft(value);
 			try {
 				const next = parseHostEditorJSON(value, formState, t("hostsPage.error.finalMaskObject"));
 				if (next.inboundTag && next.inboundTag !== formState.inboundTag) {
 					next.data = switchHostInbound(next.data, inboundOptions.find((item) => item.value === next.inboundTag), selectedInbound);
 				}
-				updatingFromJsonRef.current = true;
 				setFormState({ ...next.data, inboundTag: next.inboundTag ?? formState.inboundTag });
 				setJsonError(null);
 			} catch (error) {
@@ -1405,7 +1428,7 @@ const CreateHostModal: FC<CreateHostModalProps> = ({
 			!finalMaskValid ||
 			hostClientSettingsError(formState.client_settings) ||
 			!certificatePinsValid(formState.pinned_peer_cert_sha256) ||
-			!hostEncryptionValid(formState.host_encryption) ||
+			(selectedInbound?.protocol === "vmess" && !hostEncryptionValid(formState.host_encryption)) ||
 			!formState.inboundTag ||
 			!formState.remark.trim() ||
 			Boolean(remarkError) ||
@@ -1433,8 +1456,8 @@ const CreateHostModal: FC<CreateHostModalProps> = ({
 					inboundOptions={inboundOptions}
 					nodes={nodes}
 					initialFocusRef={initialRef}
-					onChange={(key, value) => setFormState((current) => ({ ...current, [key]: value }))}
-					onChangeInbound={(value) => setFormState((current) => ({ ...current, inboundTag: value }))}
+					onChange={(key, value) => changeForm({ [key]: value })}
+					onChangeInbound={(inboundTag) => changeForm({ inboundTag })}
 				/>
 			}
 			json={
@@ -1459,7 +1482,7 @@ const CreateHostModal: FC<CreateHostModalProps> = ({
 							!finalMaskValid ||
 							Boolean(hostClientSettingsError(formState.client_settings)) ||
 							!certificatePinsValid(formState.pinned_peer_cert_sha256) ||
-							!hostEncryptionValid(formState.host_encryption) ||
+							(selectedInbound?.protocol === "vmess" && !hostEncryptionValid(formState.host_encryption)) ||
 							!formState.inboundTag ||
 							!formState.remark.trim() ||
 							Boolean(remarkError) ||
@@ -1479,6 +1502,9 @@ export const HostsManager: FC = () => {
 	const { t } = useTranslation();
 	
 	const hosts = useHosts((state) => state.hosts);
+	const ready = useHosts((state) => state.ready);
+	const [snapshot, setSnapshot] = useState<typeof hosts | null>(null);
+	const canReplace = ready && snapshot === hosts;
 	const fetchHostsStore = useHosts((state) => state.fetchHosts);
 	const invalidateLabels = useInvalidateLabels();
 	const fetchHosts = useCallback(async () => {
@@ -1529,7 +1555,7 @@ export const HostsManager: FC = () => {
 			if (!errors.length) {
 				return false;
 			}
-			toast.error(t("hostsPage.error.invalidHost"), { description: errors[0].startsWith("hostsPage.")
+			toast.error(t("hostsPage.error.invalidHost"), { description: errors[0].startsWith("hostsPage.") || errors[0].startsWith("hostsDialog.")
 					? t(errors[0])
 					: errors[0] });
 			return true;
@@ -1551,9 +1577,10 @@ export const HostsManager: FC = () => {
 		try {
 			const mapped = mapHostsToState(hosts);
 			applyHostItems(mapped);
+			setSnapshot(hosts);
 		} catch (error) {
 			console.error("Failed to map hosts to state:", error, hosts);
-			applyHostItems([]);
+			setSnapshot(null);
 		}
 	}, [hosts, applyHostItems]);
 
@@ -1588,6 +1615,7 @@ export const HostsManager: FC = () => {
 					protocol: inbound.protocol,
 					network,
 					headerType: inbound.header_type,
+					shadowsocksMethod: typeof inbound.settings?.method === "string" ? inbound.settings.method : undefined,
 					alpn: inbound.alpn,
 					tls: inbound.tls,
 					flow: inbound.flow,
@@ -1703,7 +1731,7 @@ export const HostsManager: FC = () => {
 				inboundOptions,
 				uid,
 			);
-			await setHosts(payload);
+			await setHosts(payload, snapshot);
 			await fetchHosts();
 			toast.success(t("hostsPage.saved"));
 			setSelectedHostUid(null);
@@ -1833,7 +1861,7 @@ export const HostsManager: FC = () => {
 				inboundOptions,
 				newHost.uid,
 			);
-			await setHosts(payload);
+			await setHosts(payload, snapshot);
 			await fetchHosts();
 			toast.success(t("hostsPage.clone.created"));
 			setCloneHost(null);
@@ -1890,7 +1918,7 @@ export const HostsManager: FC = () => {
 				[host.inboundTag, host.initialInboundTag],
 				inboundOptions,
 			);
-			await setHosts(payload);
+			await setHosts(payload, snapshot);
 			await fetchHosts();
 			toast.success(t("hostsPage.deleted"));
 			if (selectedHostUid === uid) {
@@ -1933,7 +1961,7 @@ export const HostsManager: FC = () => {
 				affectedTags,
 				inboundOptions,
 			);
-			await setHosts(payload);
+			await setHosts(payload, snapshot);
 			await fetchHosts();
 			setSelectedHostUids([]);
 			toast.success(isActive
@@ -1967,7 +1995,7 @@ export const HostsManager: FC = () => {
 				affectedTags,
 				inboundOptions,
 			);
-			await setHosts(payload);
+			await setHosts(payload, snapshot);
 			await fetchHosts();
 			setSelectedHostUids([]);
 			toast.success(t("hostsPage.bulkDeleted"));
@@ -2011,7 +2039,7 @@ export const HostsManager: FC = () => {
 				inboundOptions,
 				newHost.uid,
 			);
-			await setHosts(payload);
+			await setHosts(payload, snapshot);
 			await fetchHosts();
 			toast.success(t("hostsPage.created"));
 			setCreateOpen(false);
@@ -2333,6 +2361,7 @@ export const HostsManager: FC = () => {
 
 	return (
 		<div className="flex flex-col items-stretch gap-4">
+			{!canReplace && !isLoading && <p role="alert">{t("hostsPage.refreshRequired")}</p>}
 			<ConfirmDialog
 				open={Boolean(hostPendingDelete)}
 				onClose={() => {
@@ -2380,7 +2409,7 @@ export const HostsManager: FC = () => {
 								loading={isRefreshing}
 								onClick={fetchHosts}
 							/>
-							<Button onClick={() => setCreateOpen(true)} disabled={!inboundOptions.length} size="sm" className="h-[36px] px-3 rounded-[4px]">{<AddIcon />}
+							<Button onClick={() => setCreateOpen(true)} disabled={!canReplace || isPostLoading || !inboundOptions.length} size="sm" className="h-[36px] px-3 rounded-[4px]">{<AddIcon />}
 								{t("hostsPage.addHost")}
 							</Button>
 						</div>

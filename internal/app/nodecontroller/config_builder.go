@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/norapanel/nora/internal/app/abuseblock"
 	"github.com/norapanel/nora/internal/app/logging"
 	userread "github.com/norapanel/nora/internal/app/user"
 	"github.com/norapanel/nora/internal/app/xrayconfig"
@@ -173,6 +174,13 @@ func (c Controller) buildRuntimeConfigWithData(ctx context.Context, node NodeRow
 	}
 	if err := c.includeDBUsers(ctx, raw, data); err != nil {
 		return "", err
+	}
+	if c.repo.db != nil {
+		blocker, err := abuseblock.Load(ctx, c.repo.db)
+		if err != nil {
+			return "", fmt.Errorf("load abuse blocker: %w", err)
+		}
+		abuseblock.Apply(raw, blocker)
 	}
 	raw, compatibilityWarning := xrayconfig.NormalizePayloadForXrayVersion(raw, node.XrayVersion)
 	if compatibilityWarning != "" {

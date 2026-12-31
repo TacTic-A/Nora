@@ -1,3 +1,5 @@
+import { validRoutes } from "./vlessRoutes";
+import { hostEncryptionValid } from "./hostEncryption";
 import { effectiveXhttpMode, hostXhttpModes } from "./hostFormFields";
 
 export type HostClientSettings = Record<string, unknown>;
@@ -85,6 +87,7 @@ export type HostClientInbound = {
 	downloadSettings?: boolean;
 	encrypted?: boolean;
 	encryption?: string;
+	shadowsocksMethod?: string;
 	sessionIDPlacement?: string;
 	echDNS?: boolean;
 	mtu?: number;
@@ -163,6 +166,11 @@ export const hostClientValidationError = (
 	const syntax = hostClientSettingsError(value);
 	if (syntax) return syntax;
 	const settings = parseHostClientSettings(value);
+	if (settings.vlessRoutes !== undefined && (inbound?.protocol !== "vless" || !validRoutes(settings.vlessRoutes)))
+		return "vr.invalid";
+	if (settings.clientEncryption !== undefined &&
+		(typeof settings.clientEncryption !== "string" || !hostEncryptionValid(settings.clientEncryption)))
+		return "hostsDialog.hostEncryptionInvalid";
 	const tls = settingsObject(settings.tlsSettings);
 	const xhttp = settingsObject(settings.xhttpSettings);
 	const download = settingsObject(xhttp.downloadSettings);
