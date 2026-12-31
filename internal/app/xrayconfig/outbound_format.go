@@ -209,6 +209,24 @@ func AdaptOutboundsJSON(raw string, coreVersion string) string {
 	return string(encoded)
 }
 
+// NormalizeOutboundsJSON applies the exact same Xray-version outbound
+// normalizations used when pushing runtime configs to a node (WireGuard key
+// cleanup, remoteDNS filtering, proxySettings -> dialerProxy migration, and
+// flat/nested format adaptation), ensuring tested outbounds match the live
+// runtime config on the node.
+func NormalizeOutboundsJSON(raw string, coreVersion string) string {
+	var outbounds []any
+	if err := json.Unmarshal([]byte(raw), &outbounds); err != nil {
+		return raw
+	}
+	normalized, _ := NormalizePayloadForXrayVersion(map[string]any{"outbounds": outbounds}, coreVersion)
+	encoded, err := json.Marshal(normalized["outbounds"])
+	if err != nil {
+		return raw
+	}
+	return string(encoded)
+}
+
 func AdaptConfigOutboundsJSON(raw string, coreVersion string) string {
 	payload, err := jsonMapStrict([]byte(raw))
 	if err != nil {

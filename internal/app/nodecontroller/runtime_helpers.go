@@ -2,9 +2,11 @@ package nodecontroller
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"strings"
 
+	"github.com/norapanel/nora/internal/app/nodeclient"
 	"github.com/norapanel/nora/internal/app/xrayconfig"
 	nodev1 "github.com/norapanel/nora/internal/proto/node/v1"
 )
@@ -29,13 +31,21 @@ func (c Controller) TestOutbound(ctx context.Context, req Request) (OutboundTest
 		_ = c.repo.SetError(ctx, req.NodeID, err.Error())
 		return OutboundTestResult{}, friendlyNodeError("test outbound", req.NodeID, err)
 	}
+	normalizedOutbounds := xrayconfig.NormalizeOutboundsJSON(req.AllOutboundsJSON, node.XrayVersion)
+	testType := effectiveNodeOutboundTestType(
+		req.OutboundTag,
+		req.OutboundProtocol,
+		normalizedOutbounds,
+		req.OutboundTestType,
+		client.Supports(nodeclient.CapabilitySafeWireGuardOutboundTest),
+	)
 	res, err := client.Runtime().TestOutbound(ctx, &nodev1.OutboundTestRequest{
 		OperationId:      "test-outbound-" + strconv.FormatInt(req.NodeID, 10),
 		OutboundTag:      strings.TrimSpace(req.OutboundTag),
 		OutboundProtocol: strings.TrimSpace(req.OutboundProtocol),
-		AllOutboundsJson: xrayconfig.AdaptOutboundsJSON(req.AllOutboundsJSON, node.XrayVersion),
+		AllOutboundsJson: normalizedOutbounds,
 		TestUrl:          strings.TrimSpace(req.OutboundTestURL),
-		TestType:         strings.TrimSpace(req.OutboundTestType),
+		TestType:         testType,
 	})
 	if err != nil {
 		_ = c.repo.SetError(ctx, req.NodeID, err.Error())
@@ -51,6 +61,51 @@ func (c Controller) TestOutbound(ctx context.Context, req Request) (OutboundTest
 		Port:       res.GetPort(),
 		Output:     res.GetOutput(),
 	}, nil
+}
+
+// effectiveNodeOutboundTestType allows full HTTP latency testing for WireGuard
+// outbounds when the node advertises safe live-probe support. For older nodes
+// without that capability, it keeps the legacy ICMP fallback so testing never
+// starts a colliding second WireGuard session with the same private key.
+func effectiveNodeOutboundTestType(outboundTag string, outboundProtocol string, allOutboundsJSON string, testType string, supportsSafeWG bool) string {
+	normalizedType := strings.ToLower(strings.TrimSpace(testType))
+	if normalizedType == "" || normalizedType == "http" {
+		normalizedType = "latency"
+	}
+	if supportsSafeWG || normalizedType != "latency" {
+		return normalizedType
+	}
+	if strings.EqualFold(strings.TrimSpace(outboundProtocol), "wireguard") && wireguardOutboundHasEndpoint(outboundTag, allOutboundsJSON) {
+		return "icmp"
+	}
+	return normalizedType
+}
+
+func wireguardOutboundHasEndpoint(outboundTag string, allOutboundsJSON string) bool {
+	var outbounds []map[string]any
+	if err := json.Unmarshal([]byte(allOutboundsJSON), &outbounds); err != nil {
+		return false
+	}
+	targetTag := strings.TrimSpace(outboundTag)
+	for _, outbound := range outbounds {
+		tag, _ := outbound["tag"].(string)
+		if strings.TrimSpace(tag) != targetTag {
+			continue
+		}
+		settings, _ := outbound["settings"].(map[string]any)
+		if peers, ok := settings["peers"].([]any); ok {
+			for _, item := range peers {
+				peer, _ := item.(map[string]any)
+				if ep, _ := peer["endpoint"].(string); strings.TrimSpace(ep) != "" {
+					return true
+				}
+			}
+		}
+		if ep, _ := settings["endpoint"].(string); strings.TrimSpace(ep) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (c Controller) TestRoute(ctx context.Context, req Request) (RouteTestResult, error) {

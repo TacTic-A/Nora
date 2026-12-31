@@ -86,6 +86,12 @@ func (s *Server) handleOutboundTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	testURL := firstNonEmpty(stringFromAny(payload["test_url"]), stringFromAny(payload["testUrl"]), outboundTestDefaultURL)
+	if testType == "latency" {
+		if err := validateOutboundTestURL(testURL); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), outboundTestTimeout)
 	defer cancel()
 	result := s.runOutboundTest(ctx, nodeID, outbound, allOutbounds, testType, testURL)
@@ -126,6 +132,10 @@ func (s *Server) handleOutboundHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	testURL := firstNonEmpty(stringFromAny(payload["test_url"]), stringFromAny(payload["testUrl"]), outboundTestDefaultURL)
+	if err := validateOutboundTestURL(testURL); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), outboundTestTimeout)
 	defer cancel()
 	result := s.runOutboundTest(ctx, nodeID, outbound, allOutbounds, "latency", testURL)
@@ -164,6 +174,12 @@ func (s *Server) handleOutboundTests(w http.ResponseWriter, r *http.Request) {
 	}
 	testType := outboundTestType(payload)
 	testURL := firstNonEmpty(stringFromAny(payload["test_url"]), stringFromAny(payload["testUrl"]), outboundTestDefaultURL)
+	if testType == "latency" {
+		if err := validateOutboundTestURL(testURL); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	batches := (len(outbounds) + maxConcurrentOutboundTests - 1) / maxConcurrentOutboundTests
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(batches)*outboundTestTimeout)
 	defer cancel()
@@ -258,22 +274,9 @@ func (s *Server) handleRouteTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"success": true, "obj": routeTestObject(result)})
 }
 
-// effectiveOutboundTestType keeps latency tests away from WireGuard outbounds. A latency test
-// starts a second Xray with the outbound, which is a second session with the same WireGuard key:
-// the remote peer moves to it and the running tunnel stalls for a few seconds. Those outbounds are
-// measured with ICMP to their endpoint instead.
-func effectiveOutboundTestType(outbound map[string]any, testType string) string {
-	protocol := strings.ToLower(strings.TrimSpace(stringFromAny(outbound["protocol"])))
-	if protocol == "wireguard" && testType == "latency" && outboundHasAddress(outbound) {
-		return "icmp"
-	}
-	return testType
-}
-
 func (s *Server) runOutboundTest(ctx context.Context, nodeID int64, outbound map[string]any, allOutbounds []map[string]any, testType string, testURL string) nodecontroller.OutboundTestResult {
 	outboundTag := strings.TrimSpace(stringFromAny(outbound["tag"]))
 	outboundProtocol := strings.ToLower(strings.TrimSpace(stringFromAny(outbound["protocol"])))
-	testType = effectiveOutboundTestType(outbound, testType)
 	if outboundTag == "" {
 		return nodecontroller.OutboundTestResult{
 			Success:  false,
@@ -396,6 +399,56 @@ func uint32FromAny(value any) (uint32, error) {
 	default:
 		return 0, fmt.Errorf("invalid uint32")
 	}
+}
+
+var outboundTestCGNATPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
+func validateOutboundTestURL(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return fmt.Errorf("test URL must be a valid HTTP or HTTPS URL")
+	}
+	parsed, err := url.ParseRequestURI(trimmed)
+	if err != nil || parsed == nil {
+		return fmt.Errorf("test URL must be a valid HTTP or HTTPS URL")
+	}
+	scheme := strings.ToLower(strings.TrimSpace(parsed.Scheme))
+	if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("test URL must be a valid HTTP or HTTPS URL")
+	}
+	if parsed.User != nil {
+		return fmt.Errorf("test URL must not contain credentials")
+	}
+	host := strings.TrimSpace(parsed.Hostname())
+	if host == "" {
+		return fmt.Errorf("test URL must include a host")
+	}
+	if rawPort := parsed.Port(); rawPort != "" {
+		parsedPort, parseErr := strconv.ParseUint(rawPort, 10, 16)
+		if parseErr != nil || parsedPort == 0 {
+			return fmt.Errorf("test URL contains an invalid port")
+		}
+	}
+	lowerHost := strings.TrimSuffix(strings.ToLower(host), ".")
+	if lowerHost == "localhost" ||
+		strings.HasSuffix(lowerHost, ".localhost") ||
+		strings.HasSuffix(lowerHost, ".local") ||
+		strings.HasSuffix(lowerHost, ".internal") {
+		return fmt.Errorf("test URL cannot target local or internal hosts")
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		if addr.IsLoopback() ||
+			addr.IsPrivate() ||
+			addr.IsLinkLocalUnicast() ||
+			addr.IsLinkLocalMulticast() ||
+			addr.IsMulticast() ||
+			addr.IsUnspecified() ||
+			outboundTestCGNATPrefix.Contains(addr) {
+			return fmt.Errorf("test URL cannot target private, loopback, or reserved IP addresses")
+		}
+	}
+	return nil
 }
 
 func validateOutboundTestRequest(outbound map[string]any, testType string) error {

@@ -19,8 +19,9 @@ import (
 const MaxMessageSize = 64 << 20
 
 const (
-	CapabilityGzipRequests = "grpc_gzip"
-	CapabilityUsageBundle  = "usage_bundle"
+	CapabilityGzipRequests              = "grpc_gzip"
+	CapabilityUsageBundle               = "usage_bundle"
+	CapabilitySafeWireGuardOutboundTest = "safe_wireguard_outbound_test"
 )
 
 const compressRequestsAboveBytes = 1024
